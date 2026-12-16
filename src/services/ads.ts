@@ -1,7 +1,21 @@
 import { Capacitor } from '@capacitor/core';
-import { AdMob, BannerAdPosition, BannerAdSize } from '@capacitor-community/admob';
+import {
+  AdMob,
+  AdmobConsentStatus,
+  BannerAdPosition,
+  BannerAdSize,
+  InterstitialAdPluginEvents,
+  MaxAdContentRating,
+  RewardAdPluginEvents,
+} from '@capacitor-community/admob';
 
-// Official Google AdMob test unit IDs — replace with production IDs before store submission.
+// Flip to `false` and fill PROD_IDS below before App Store / Play Store release.
+const USE_TEST_ADS = true;
+
+const ADS_REMOVED_KEY = 'chromapress_ads_removed_v1';
+const INTERSTITIAL_MIN_COOLDOWN_MS = 90_000;
+const INTERSTITIAL_LEVEL_CADENCE = 4;
+
 const TEST_IDS = {
   android: {
     banner: 'ca-app-pub-3940256099942544/6300978111',
@@ -15,47 +29,239 @@ const TEST_IDS = {
   },
 } as const;
 
-let initialized = false;
+const PROD_IDS = {
+  android: {
+    banner: 'REPLACE_WITH_ANDROID_BANNER_ID',
+    interstitial: 'REPLACE_WITH_ANDROID_INTERSTITIAL_ID',
+    rewarded: 'REPLACE_WITH_ANDROID_REWARDED_ID',
+  },
+  ios: {
+    banner: 'REPLACE_WITH_IOS_BANNER_ID',
+    interstitial: 'REPLACE_WITH_IOS_INTERSTITIAL_ID',
+    rewarded: 'REPLACE_WITH_IOS_REWARDED_ID',
+  },
+} as const;
 
-function getPlatformIds() {
-  return Capacitor.getPlatform() === 'ios' ? TEST_IDS.ios : TEST_IDS.android;
+let initialized = false;
+let nonPersonalizedAds = false;
+let interstitialReady = false;
+let interstitialLoading = false;
+let rewardedReady = false;
+let rewardedLoading = false;
+let bannerVisible = false;
+
+let levelsSinceLastInterstitial = 0;
+let lastInterstitialShownAt = 0;
+
+function getAdIds() {
+  const table = USE_TEST_ADS ? TEST_IDS : PROD_IDS;
+  return Capacitor.getPlatform() === 'ios' ? table.ios : table.android;
+}
+
+export function isAdsRemoved(): boolean {
+  try {
+    return localStorage.getItem(ADS_REMOVED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export async function setAdsRemoved(removed: boolean): Promise<void> {
+  try {
+    localStorage.setItem(ADS_REMOVED_KEY, removed ? '1' : '0');
+  } catch {
+    // Ignore storage quota issues
+  }
+  if (removed) {
+    await removeBanner();
+  } else if (initialized) {
+    void preloadInterstitial();
+  }
+}
+
+export async function setAdsMuted(muted: boolean): Promise<void> {
+  if (!Capacitor.isNativePlatform() || !initialized) return;
+  try {
+    await AdMob.setApplicationMuted({ muted });
+  } catch {
+    // Ignore
+  }
+}
+
+export async function openPrivacyOptions(): Promise<void> {
+  if (!Capacitor.isNativePlatform() || !initialized) return;
+  try {
+    await AdMob.showPrivacyOptionsForm();
+  } catch (err) {
+    console.warn('[AdMob] privacy options unavailable:', err);
+  }
+}
+
+async function runConsentAndTrackingFlow(): Promise<void> {
+  try {
+    if (Capacitor.getPlatform() === 'ios') {
+      const tracking = await AdMob.trackingAuthorizationStatus();
+      if (tracking.status === 'notDetermined') {
+        await AdMob.requestTrackingAuthorization();
+      }
+      const updated = await AdMob.trackingAuthorizationStatus();
+      nonPersonalizedAds = updated.status !== 'authorized';
+    }
+
+    const consentInfo = await AdMob.requestConsentInfo();
+    if (consentInfo.isConsentFormAvailable && consentInfo.status === AdmobConsentStatus.REQUIRED) {
+      await AdMob.showConsentForm();
+    }
+  } catch (err) {
+    console.warn('[AdMob] consent/ATT step skipped:', err);
+  }
+}
+
+function attachAdLifecycleListeners(): void {
+  void AdMob.addListener(InterstitialAdPluginEvents.Loaded, () => {
+    interstitialReady = true;
+    interstitialLoading = false;
+  });
+  void AdMob.addListener(InterstitialAdPluginEvents.FailedToLoad, () => {
+    interstitialReady = false;
+    interstitialLoading = false;
+  });
+  void AdMob.addListener(InterstitialAdPluginEvents.Dismissed, () => {
+    interstitialReady = false;
+    void preloadInterstitial();
+  });
+
+  void AdMob.addListener(RewardAdPluginEvents.Loaded, () => {
+    rewardedReady = true;
+    rewardedLoading = false;
+  });
+  void AdMob.addListener(RewardAdPluginEvents.FailedToLoad, () => {
+    rewardedReady = false;
+    rewardedLoading = false;
+  });
+  void AdMob.addListener(RewardAdPluginEvents.Dismissed, () => {
+    rewardedReady = false;
+    void preloadRewarded();
+  });
+}
+
+export async function preloadInterstitial(): Promise<void> {
+  if (!Capacitor.isNativePlatform() || !initialized || isAdsRemoved()) return;
+  if (interstitialReady || interstitialLoading) return;
+
+  interstitialLoading = true;
+  try {
+    await AdMob.prepareInterstitial({
+      adId: getAdIds().interstitial,
+      isTesting: USE_TEST_ADS,
+      npa: nonPersonalizedAds,
+    });
+    interstitialReady = true;
+  } catch {
+    interstitialReady = false;
+  } finally {
+    interstitialLoading = false;
+  }
+}
+
+export async function preloadRewarded(): Promise<void> {
+  if (!Capacitor.isNativePlatform() || !initialized) return;
+  if (rewardedReady || rewardedLoading) return;
+
+  rewardedLoading = true;
+  try {
+    await AdMob.prepareRewardVideoAd({
+      adId: getAdIds().rewarded,
+      isTesting: USE_TEST_ADS,
+      npa: nonPersonalizedAds,
+    });
+    rewardedReady = true;
+  } catch {
+    rewardedReady = false;
+  } finally {
+    rewardedLoading = false;
+  }
 }
 
 export async function initAds(): Promise<void> {
   if (!Capacitor.isNativePlatform() || initialized) return;
   try {
-    await AdMob.initialize({ initializeForTesting: true });
+    await AdMob.initialize({
+      initializeForTesting: USE_TEST_ADS,
+      maxAdContentRating: MaxAdContentRating.General,
+    });
     initialized = true;
+    attachAdLifecycleListeners();
+    await runConsentAndTrackingFlow();
+
+    if (!isAdsRemoved()) {
+      void preloadInterstitial();
+    }
+    void preloadRewarded();
   } catch (err) {
     console.warn('[AdMob] init skipped:', err);
   }
 }
 
 export async function showBanner(): Promise<void> {
-  if (!Capacitor.isNativePlatform() || !initialized) return;
-  await AdMob.showBanner({
-    adId: getPlatformIds().banner,
-    adSize: BannerAdSize.ADAPTIVE_BANNER,
-    position: BannerAdPosition.BOTTOM_CENTER,
-    isTesting: true,
-  });
+  if (!Capacitor.isNativePlatform() || !initialized || isAdsRemoved() || bannerVisible) return;
+  try {
+    await AdMob.showBanner({
+      adId: getAdIds().banner,
+      adSize: BannerAdSize.ADAPTIVE_BANNER,
+      position: BannerAdPosition.BOTTOM_CENTER,
+      isTesting: USE_TEST_ADS,
+      npa: nonPersonalizedAds,
+    });
+    bannerVisible = true;
+  } catch (err) {
+    console.warn('[AdMob] banner failed:', err);
+  }
 }
 
-export async function showInterstitial(): Promise<void> {
+export async function removeBanner(): Promise<void> {
+  if (!Capacitor.isNativePlatform() || !bannerVisible) return;
+  try {
+    await AdMob.removeBanner();
+    bannerVisible = false;
+  } catch {
+    bannerVisible = false;
+  }
+}
+
+export async function maybeShowInterstitialAfterLevel(levelNumber: number): Promise<void> {
+  if (isAdsRemoved() || levelNumber <= 3) return;
+  levelsSinceLastInterstitial += 1;
+  if (levelsSinceLastInterstitial < INTERSTITIAL_LEVEL_CADENCE) return;
+
+  const now = Date.now();
+  if (now - lastInterstitialShownAt < INTERSTITIAL_MIN_COOLDOWN_MS) return;
+
   if (!Capacitor.isNativePlatform() || !initialized) return;
-  await AdMob.prepareInterstitial({
-    adId: getPlatformIds().interstitial,
-    isTesting: true,
-  });
-  await AdMob.showInterstitial();
+  try {
+    if (!interstitialReady) await preloadInterstitial();
+    if (!interstitialReady) return;
+    levelsSinceLastInterstitial = 0;
+    lastInterstitialShownAt = now;
+    interstitialReady = false;
+    await AdMob.showInterstitial();
+  } catch (err) {
+    console.warn('[AdMob] interstitial failed:', err);
+    void preloadInterstitial();
+  }
 }
 
 export async function showRewarded(): Promise<boolean> {
   if (!Capacitor.isNativePlatform() || !initialized) return true;
-  await AdMob.prepareRewardVideoAd({
-    adId: getPlatformIds().rewarded,
-    isTesting: true,
-  });
-  const reward = await AdMob.showRewardVideoAd();
-  return Boolean(reward);
+  try {
+    if (!rewardedReady) await preloadRewarded();
+    if (!rewardedReady) return false;
+    rewardedReady = false;
+    const reward = await AdMob.showRewardVideoAd();
+    return Boolean(reward);
+  } catch (err) {
+    console.warn('[AdMob] rewarded failed:', err);
+    void preloadRewarded();
+    return false;
+  }
 }
