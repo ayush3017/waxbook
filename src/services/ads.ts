@@ -8,42 +8,18 @@ import {
   MaxAdContentRating,
   RewardAdPluginEvents,
 } from '@capacitor-community/admob';
+import { releaseUnits, testUnits } from './adUnits';
 
-// Flip per platform once its PROD_IDS below are filled in.
-const USE_TEST_ADS = {
-  ios: false,
-  android: false,
-} as const;
+// Capacitor embeds the same Vite bundle in native Debug and Release builds.
+// Pass explicit IDs. The plugin's isTesting override substitutes an Android
+// interstitial ID on iOS, even if the caller supplied the correct iOS demo ID.
+const useTestAds = import.meta.env.DEV || Capacitor.DEBUG === true;
+const platform = Capacitor.getPlatform() === 'ios' ? 'ios' : 'android';
+const units = (useTestAds ? testUnits : releaseUnits)[platform];
 
 const ADS_REMOVED_KEY = 'chromapress_ads_removed_v1';
 const INTERSTITIAL_MIN_COOLDOWN_MS = 90_000;
 const INTERSTITIAL_LEVEL_CADENCE = 4;
-
-const TEST_IDS = {
-  android: {
-    banner: 'ca-app-pub-3940256099942544/6300978111',
-    interstitial: 'ca-app-pub-3940256099942544/1033173712',
-    rewarded: 'ca-app-pub-3940256099942544/5224354917',
-  },
-  ios: {
-    banner: 'ca-app-pub-3940256099942544/2934735716',
-    interstitial: 'ca-app-pub-3940256099942544/4411468910',
-    rewarded: 'ca-app-pub-3940256099942544/1712485313',
-  },
-} as const;
-
-const PROD_IDS = {
-  android: {
-    banner: 'REPLACE_WITH_ANDROID_BANNER_ID',
-    interstitial: 'ca-app-pub-7995499236973899/4471169299',
-    rewarded: 'ca-app-pub-7995499236973899/4690515352',
-  },
-  ios: {
-    banner: 'REPLACE_WITH_IOS_BANNER_ID',
-    interstitial: 'ca-app-pub-7995499236973899/1088301365',
-    rewarded: 'ca-app-pub-7995499236973899/8418007374',
-  },
-} as const;
 
 let initialized = false;
 let onlineListenerBound = false;
@@ -74,22 +50,6 @@ function firstVisit(): boolean {
   }
 }
 const protectFirstSession = firstVisit();
-
-type AdSlot = 'banner' | 'interstitial' | 'rewarded';
-
-function isTestingPlatform(): boolean {
-  return Capacitor.getPlatform() === 'ios' ? USE_TEST_ADS.ios : USE_TEST_ADS.android;
-}
-
-function getAdId(slot: AdSlot): { adId: string; isTesting: boolean } {
-  const platform = Capacitor.getPlatform() === 'ios' ? 'ios' : 'android';
-  const prodId = PROD_IDS[platform][slot];
-  const useTest = USE_TEST_ADS[platform] || prodId.startsWith('REPLACE_');
-  return {
-    adId: useTest ? TEST_IDS[platform][slot] : prodId,
-    isTesting: useTest,
-  };
-}
 
 let adFree = cachedAdFree();
 
@@ -195,10 +155,8 @@ export async function preloadInterstitial(): Promise<void> {
 
   interstitialLoading = true;
   try {
-    const { adId, isTesting } = getAdId('interstitial');
     await AdMob.prepareInterstitial({
-      adId,
-      isTesting,
+      adId: units.interstitial,
       npa: nonPersonalizedAds,
     });
     interstitialReady = true;
@@ -215,10 +173,8 @@ export async function preloadRewarded(): Promise<void> {
 
   rewardedLoading = true;
   try {
-    const { adId, isTesting } = getAdId('rewarded');
     await AdMob.prepareRewardVideoAd({
-      adId,
-      isTesting,
+      adId: units.rewarded,
       npa: nonPersonalizedAds,
     });
     rewardedReady = true;
@@ -245,7 +201,7 @@ export async function initAds(): Promise<void> {
   if (initialized || !isOnline()) return;
   try {
     await AdMob.initialize({
-      initializeForTesting: isTestingPlatform(),
+      initializeForTesting: useTestAds,
       maxAdContentRating: MaxAdContentRating.General,
     });
     initialized = true;
@@ -267,12 +223,11 @@ export async function initAds(): Promise<void> {
 export async function showBanner(): Promise<void> {
   if (!Capacitor.isNativePlatform() || !initialized || isAdsRemoved() || bannerVisible) return;
   try {
-    const { adId, isTesting } = getAdId('banner');
+    if (!units.banner) return;
     await AdMob.showBanner({
-      adId,
+      adId: units.banner,
       adSize: BannerAdSize.ADAPTIVE_BANNER,
       position: BannerAdPosition.BOTTOM_CENTER,
-      isTesting,
       npa: nonPersonalizedAds,
     });
     bannerVisible = true;

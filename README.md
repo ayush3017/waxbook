@@ -76,9 +76,15 @@ Waxbook uses StoreKit 2 on iOS and Google Play Billing on Android. Open **Notebo
 1. In App Store Connect, create both IDs as non-consumable purchases for the app. In Google Play Console, create the same IDs as one-time products with a single default buy option. Set prices, localization and availability in each store. The app displays the store's formatted price and disables checkout for missing products.
 2. Android reads the optional Base64 public licensing key from the Gradle environment variable `PLAY_BILLING_PUBLIC_KEY`. Use the matching GitHub Actions repository variable for CI. This enables an additional local signature check. Without it the app trusts the Play Billing client’s ownership query. The app acknowledges completed purchases and never consumes them. iOS accepts verified StoreKit transactions. Validation runs on the device. For stronger fraud protection, [Google recommends validating purchase tokens on a secure backend](https://developer.android.com/google/play/billing/security).
 3. Ownership refreshes at launch, on return to the app and after store updates. Failed queries leave cached access intact. Pending payments do not unlock content. **Restore purchases** uses the same store account. There is no transfer between Apple and Google accounts.
-4. After `npm run cap:sync`, test on signed builds using Apple’s sandbox and Google Play license testers. Check prices, cancellation, pending approvals, purchase, offline relaunch, reinstall, restore and refunds. Use registered test devices or test mode for the production AdMob IDs.
+4. After `npm run cap:sync`, test on signed builds using Apple’s sandbox and Google Play license testers. Check prices, cancellation, pending approvals, purchase, offline relaunch, reinstall, restore and refunds.
 
 The browser game is ad-free. **Remove ads** explains what the one-time purchase unlocks in the mobile app. For free local play, `npm run dev` opens all six premium prints. To preview the production web build on a private network, set `WAXBOOK_PREVIEW=books` in the server environment before `npm run serve`. Leave it unset for public hosting. The preview never writes a purchase grant and is ignored by native builds.
+
+## AdMob
+
+The [iOS Info.plist](ios/App/App/Info.plist) and [Android manifest](android/app/src/main/AndroidManifest.xml) contain the AdMob app IDs (`~`). Each platform’s interstitial and rewarded unit IDs (`/`) are in [adUnits.ts](src/services/adUnits.ts). Both extra hints and the Sunshine cover use the rewarded unit. Waxbook does not display banners.
+
+Run `npm run cap:sync` after changing IDs. Debug builds use [Google’s iOS demo units](https://developers.google.com/admob/ios/test-ads) and [Android demo units](https://developers.google.com/admob/android/test-ads). Release builds use live units. Register test devices before testing live units. The browser preview is ad-free.
 
 ## Acquisition experiments
 

@@ -24,7 +24,7 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<!-- Google AdMob Production App ID (Waxbook iOS) -->
 	<key>GADApplicationIdentifier</key>
-	<string>ca-app-pub-7995499236973899~7178232841</string>
+	<string>ca-app-pub-7953529973167894~6589156048</string>
 	<key>SKAdNetworkItems</key>
 	<array>
 		<dict>
