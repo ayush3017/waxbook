@@ -404,6 +404,13 @@ button:focus-visible {
 .sb-controls {
   flex-wrap: wrap;
 }
+.sb-controls:only-child {
+  flex: 1;
+}
+.sb-controls:only-child .sb-chip {
+  flex: 1;
+  min-height: 44px;
+}
 #btn-create {
   background: #fff1a0;
 }
@@ -963,11 +970,16 @@ button:focus-visible {
   border-radius: var(--sketch-radius);
   background: #fff9e7;
 }
+.privacy-links .paper-btn,
 .rush-actions .paper-btn,
 .store .paper-btn {
   min-height: 44px;
   max-width: 100%;
   white-space: normal;
+}
+.privacy-links a {
+  color: var(--ink-black);
+  font-weight: 700;
 }
 .rush-actions .paper-btn:disabled,
 .store .paper-btn:disabled {

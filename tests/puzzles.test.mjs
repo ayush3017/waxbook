@@ -8,7 +8,7 @@ import {
   clampAnchorToSheet,
 } from '../src/game/levels.ts';
 import { illustration, prints, dailyPage } from '../src/game/illustrations.ts';
-import { encodeDrawing, readChallenge, puzzleCode } from '../src/game/challenge.ts';
+import { encodeDrawing, readBuiltInChallenge, readChallenge, puzzleCode } from '../src/game/challenge.ts';
 import { migrate, recordWin, covers, available } from '../src/game/storage.ts';
 import { moveDay, nativeRushStart, streakOf, weekOf } from '../src/game/calendar.ts';
 
@@ -67,6 +67,16 @@ test('Authored pages, procedural chapters, art, mixed dailies and weekly Rush ar
 test('Match rewards partial layers and penalizes stray ink', () => {
   assert.equal(computeMatchPercent([1, 0], [5, 0], [0, 0]), 50);
   assert.ok(computeMatchPercent([5, 1], [5, 0], [0, 0]) < 100);
+});
+test('Built-in invites allow game puzzles only and keep premium pictures locked', () => {
+  for (const code of ['WB1-p1', 'WB1-p31', 'WB1-c31', 'WB1-c200', 'WB1-p201', 'WB1-i0', 'WB1-t2027-01-01']) {
+    const level = readBuiltInChallenge('Try this! https://example.com/#' + code, 'auto');
+    assert.equal(puzzleCode(level), code);
+    replay(level);
+  }
+  for (const code of ['WB1-d000', 'WB1-i18', 'WB1-i', 'WB1-p1e2', 'WB1-c0', 'WB1-t2027-02-29']) {
+    assert.throws(() => readBuiltInChallenge(code, 'auto'));
+  }
 });
 test('Doodle invitation preserves folds, shape changes and erasing', () => {
   const moves = [

@@ -57,6 +57,61 @@ test('Doodle invitation works in a fresh browser, with a different fold per stam
   await expect(friend.locator('#victory-kicker')).toHaveText('Challenge complete');
   await friend.close();
 });
+test('iOS keeps Doodle local and accepts only built-in invites from links and pasted messages', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const win = window as any;
+    win.webkit = { messageHandlers: { bridge: {} } };
+    win.Capacitor = { PluginHeaders: [] };
+  });
+  await page.goto('/?ios#WB1-d000');
+  await expect(page.locator('#instruction')).toContainText('Doodle codes');
+  await expect(page.locator('#level-badge')).not.toHaveText('FRIEND');
+  await page.locator('#btn-sandbox').tap();
+  await expect(page.locator('#btn-create')).toHaveCount(0);
+  await page.locator('#btn-sb-mirror').tap();
+  await page.locator('#btn-sb-shape').tap();
+  await stamp(page, 2, 2);
+  await expect(page.locator('#btn-undo')).toBeEnabled();
+  await expect(page.locator('#instruction')).toHaveText('Doodles stay on this device.');
+  await page.evaluate(() => (location.hash = '#WB1-d001'));
+  await expect(page.locator('#instruction')).toContainText('Doodle codes');
+  await expect(page.locator('#level-badge')).toHaveText('DOODLE');
+  await page.locator('#btn-studio-menu').tap();
+  await page.getByText('Enter invite').tap();
+  await page.locator('#sheet-body input').fill('Try my drawing! https://example.com/#WB1-d000');
+  await page.getByText('Play challenge').tap();
+  await expect(page.locator('#sheet-body')).toContainText('Doodle codes');
+  await page.locator('#sheet-body input').fill('WB1-p1');
+  await page.getByText('Play challenge').tap();
+  await expect(page.locator('#level-subtitle')).toHaveText('First Overprint');
+  await stamp(page, 0, 1, 4);
+  await page.locator('.stamp-card').nth(1).tap();
+  await stamp(page, 1, 1, 4);
+  await page.locator('#reward').getByText('Invite a friend').tap();
+  await expect(page.locator('textarea')).toHaveValue(/WB1-p1$/);
+  await page.getByText('Try it', { exact: true }).tap();
+  await expect(page.locator('#level-badge')).toHaveText('FRIEND');
+  await page.evaluate(() => (location.hash = '#WB1-i0'));
+  await expect(page.locator('#level-subtitle')).toHaveText(/First Bloom/i);
+});
+
+test('Android can still send and receive a custom Doodle', async ({ page }) => {
+  await page.addInitScript(() => {
+    const win = window as any;
+    win.androidBridge = {};
+    win.Capacitor = { PluginHeaders: [] };
+  });
+  await page.goto('/?android');
+  await page.locator('#btn-sandbox').tap();
+  await stamp(page, 0, 0);
+  await page.locator('#btn-create').tap();
+  await expect(page.locator('textarea')).toHaveValue(/WB1-d/);
+  await page.getByText('Try it', { exact: true }).tap();
+  await expect(page.locator('#level-subtitle')).toHaveText('Friend challenge');
+});
+
 test('offline Daily, hints, and Rush', async ({ page, context }) => {
   await context.setOffline(true);
   await page.locator('#btn-daily').click();

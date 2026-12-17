@@ -2,10 +2,10 @@ import { Capacitor } from '@capacitor/core';
 import { getTodayKey, moveDay, weeklyDates, dayNumber } from './game/calendar';
 import { dailyPage, freeBooks, illustration, mysteryFor } from './game/illustrations';
 import { chapterFor, PAGES_PER_CHAPTER } from './game/chapters';
-import { encodeDrawing, puzzleCode, readChallenge, shapes } from './game/challenge';
+import { encodeDrawing, puzzleCode, readBuiltInChallenge, readChallenge, shapes } from './game/challenge';
 import { el, node, button, sticker, coverCard, ribbon, notebook, chapterMap } from './notebookUI';
 import { invite, inviteText, stores } from './services/community';
-import { currentRushWeek, showRushRankings } from './rushRankings';
+import { currentRushWeek, showRushRankings, startGameCenter } from './rushRankings';
 import {
   buy,
   offers,
@@ -142,17 +142,21 @@ let lastWholeSec = 60;
 let starTimerIds: number[] = [];
 let lastModalStars = 0;
 
+const localDoodles = Capacitor.getPlatform() === 'ios';
+const readInvite = localDoodles ? readBuiltInChallenge : readChallenge;
+const doodlePrompt = localDoodles ? 'Doodles stay on this device.' : 'Create a print, then invite a friend.';
+
 // Sandbox shape cycling
 let sandboxMirrorIdx = 0;
 let refreshShopSheet: (() => void) | undefined;
+const gameCenterReady = startGameCenter();
 const shopReady = setupShop(() => {
   updateNavState();
   refreshShopSheet?.();
 }).catch(() => {});
-// Give returning players a chance to restore their ad-free upgrade before requesting ads.
-void Promise.race([shopReady, new Promise<void>((resolve) => setTimeout(resolve, 4000))])
-  .then(initAds)
-  .then(() => setAdsMuted(!isSoundEnabled()));
+// Keep consent prompts behind Game Center and give StoreKit time to restore ad-free play.
+const ownershipReady = Promise.race([shopReady, new Promise<void>((resolve) => setTimeout(resolve, 4000))]);
+void initAds(Promise.all([gameCenterReady, ownershipReady])).then(() => setAdsMuted(!isSoundEnabled()));
 
 function renderInkPips(maxPresses: number, pressesLeft: number): void {
   inkPipsEl.innerHTML = '';
@@ -452,7 +456,7 @@ const engine = new ChromaPressEngine(canvas, {
         ? 'Tap the page to place the blue T.'
         : 'Tap or drag to stamp. Tap a tool twice to turn.';
     el('instruction').textContent = activeLevel.isSandbox
-      ? 'Create a print, then invite a friend.'
+      ? doodlePrompt
       : matchPct === 100
         ? 'A perfect match!'
         : !pressesLeft
@@ -855,12 +859,21 @@ function openStudioDrawer(): void {
   );
   sheetBodyEl.append(shortcuts);
   showStore();
-  sheetBodyEl.append(audioHeader, toggles, soundCheck(), inkHeader, list);
-  if (Capacitor.isNativePlatform())
-    sheetBodyEl.append(
-      node('h4', 'Privacy'),
-      button('Ad privacy options', () => void openPrivacyOptions())
-    );
+  sheetBodyEl.append(audioHeader, toggles, soundCheck());
+
+  const privacy = node('div', '', 'group privacy-links');
+  const policy = document.createElement('a');
+  policy.className = 'paper-btn';
+  policy.textContent = 'Privacy Policy';
+  policy.href = 'https://irontidestudios.com/privacy/';
+  policy.rel = 'noopener noreferrer';
+  // Capacitor opens external navigation in the system browser.
+  if (!Capacitor.isNativePlatform()) policy.target = '_blank';
+  privacy.append(policy);
+  if (Capacitor.isNativePlatform()) {
+    privacy.append(button('Ad privacy options', () => void openPrivacyOptions()));
+  }
+  sheetBodyEl.append(node('h4', 'Privacy'), privacy, inkHeader, list);
 }
 
 function campaign(level: ChromaPosterLevel) {
@@ -896,32 +909,39 @@ function openNotebook() {
   refreshShopSheet();
   ribbon(save, activeLevel);
 }
+function inviteError(input: string) {
+  return localDoodles && input.includes('WB1-d')
+    ? 'Doodle codes can’t be opened here. Try a built-in puzzle invite.'
+    : 'This invite is incomplete or invalid.';
+}
 function enterInvite() {
-  openSheet('Play a friend’s print');
+  openSheet(localDoodles ? 'Play a Waxbook puzzle' : 'Play a friend’s print');
   const input = document.createElement('input');
   input.placeholder = 'Paste an invite or WB1 code';
   input.maxLength = 2048;
   const error = node('p');
+  error.setAttribute('role', 'status');
   const play = button(
     'Play challenge',
     () => {
       try {
-        loadPoster(readChallenge(input.value, save.themeId));
+        loadPoster(readInvite(input.value, save.themeId));
       } catch {
-        error.textContent = 'This invite is incomplete or invalid.';
+        error.textContent = inviteError(input.value);
       }
     },
     'gold'
   );
   sheetBodyEl.replaceChildren(input, play, error);
+  if (localDoodles) sheetBodyEl.prepend(node('p', 'Enter a page, picture or Daily puzzle invite.'));
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') play.click();
   });
   input.focus();
 }
 function openInvite(code: string, presses: number) {
+  const level = readInvite(code, save.themeId);
   openSheet('Invite a friend');
-  const level = readChallenge(code, save.themeId);
   const caption =
     level.illustration === 0
       ? 'I made green in 3 stamps. Can you?'
@@ -1257,14 +1277,18 @@ btnSbShape.addEventListener('click', () => {
 });
 
 el('album').onclick = openNotebook;
-el('btn-create').onclick = () => {
-  try {
-    const code = encodeDrawing(engine.drawing());
-    openInvite(code, engine.drawing().length);
-  } catch (err) {
-    el('instruction').textContent = (err as Error).message;
-  }
-};
+if (localDoodles) {
+  el('btn-create').remove();
+} else {
+  el('btn-create').onclick = () => {
+    try {
+      const moves = engine.drawing();
+      openInvite(encodeDrawing(moves), moves.length);
+    } catch (err) {
+      el('instruction').textContent = (err as Error).message;
+    }
+  };
+}
 btnSbClear.addEventListener('click', () => engine.clearSandboxSheet());
 
 btnReplay.addEventListener('click', () => {
@@ -1331,24 +1355,23 @@ for (const event of ['pointerup', 'touchend', 'click', 'keydown']) {
 }
 
 // Boot into active notebook page (no page-turn animation on initial load)
-function acceptHash() {
-  if (!location.hash.startsWith('#WB1-')) return false;
-  try {
-    const level = readChallenge(location.hash, save.themeId);
-    loadPoster(level, false);
-    return true;
-  } catch {
-    return false;
+function acceptHash(launch = false) {
+  if (location.hash.startsWith('#WB1-')) {
+    try {
+      loadPoster(readInvite(location.hash, save.themeId), false);
+      return;
+    } catch {
+      if (launch) loadPoster(activeLevel, false);
+      el('instruction').textContent = inviteError(location.hash);
+      return;
+    }
   }
+  if (launch) loadPoster(activeLevel, false);
 }
-const visitingInvite = acceptHash();
-if (!visitingInvite) {
-  loadPoster(activeLevel, false);
-  if (location.hash.startsWith('#WB1-')) el('instruction').textContent = 'This challenge link is invalid.';
-}
+acceptHash(true);
 if (!activeLevel.intro) save.started = true;
 persistSave(save);
-window.addEventListener('hashchange', acceptHash);
+window.addEventListener('hashchange', () => acceptHash());
 function refreshDay() {
   if (lastDay === getTodayKey()) return;
   lastDay = getTodayKey();

@@ -68,11 +68,12 @@ test('Local preview plays the six premium prints without persisting an unlock', 
 });
 
 // Exercise the actual Capacitor JS proxy with only its native side replaced.
-async function mockStore(page: Page, platform: 'ios' | 'android') {
-  await page.addInitScript((platform) => {
+async function mockStore(page: Page, platform: 'ios' | 'android', owned: string[] = []) {
+  const initial = { platform, owned };
+  await page.addInitScript(({ platform, owned }) => {
     const win = window as any;
     const state = (win.testStore = {
-      owned: [] as string[],
+      owned,
       pending: [] as string[],
       next: 'cancelled',
       restores: 0,
@@ -125,7 +126,34 @@ async function mockStore(page: Page, platform: 'ios' | 'android') {
         return { status: state.next === 'unconfirmed' ? 'completed' : state.next };
       },
     };
-  }, platform);
+  }, initial);
+}
+
+for (const platform of ['web', 'ios', 'android'] as const) {
+  test(`${platform} keeps the privacy policy separate from ad controls`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    if (platform !== 'web') await mockStore(page, platform, ['no_ads']);
+    await page.goto('/');
+    await page.locator('#btn-studio-menu').tap();
+    const policy = page.getByRole('link', { name: 'Privacy Policy', exact: true });
+    const url = 'https://irontidestudios.com/privacy/';
+    await expect(policy).toHaveAttribute('href', url);
+    await policy.scrollIntoViewIfNeeded();
+    await expect(policy).toBeInViewport();
+    const consent = page.getByRole('button', { name: 'Ad privacy options' });
+    if (platform === 'web') {
+      await expect(policy).toHaveAttribute('target', '_blank');
+      await expect(consent).toHaveCount(0);
+      await page.context().route(url, (route) => route.fulfill({ body: 'Privacy Policy' }));
+      const [tab] = await Promise.all([page.waitForEvent('popup'), policy.tap()]);
+      await expect(tab).toHaveURL(url);
+      await tab.close();
+      await expect(policy).toBeInViewport();
+    } else {
+      await expect(page.getByText('✓ Ad-free')).toBeVisible();
+      await expect(consent).toBeVisible();
+    }
+  });
 }
 
 test('Android checkout honors cancellation, delayed payment, revocation, ad removal and offline access', async ({

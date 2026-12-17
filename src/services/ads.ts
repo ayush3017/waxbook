@@ -185,7 +185,16 @@ export async function preloadRewarded(): Promise<void> {
   }
 }
 
-export async function initAds(): Promise<void> {
+// A reward request or ownership refresh during launch must wait for the same prompts.
+let starting: Promise<void> | undefined;
+export function initAds(ready: Promise<unknown> = Promise.resolve()): Promise<void> {
+  starting ??= ready.then(startAds).finally(() => {
+    starting = undefined;
+  });
+  return starting;
+}
+
+async function startAds(): Promise<void> {
   if (!Capacitor.isNativePlatform() || isAdsRemoved()) return;
   if (!onlineListenerBound && typeof window !== 'undefined') {
     onlineListenerBound = true;
@@ -275,10 +284,9 @@ export async function showRewarded(): Promise<boolean> {
   if (!isOnline()) return false;
   if (!Capacitor.isNativePlatform()) return true;
 
-  if (!initialized) {
-    await initAds();
-  }
-  if (!initialized) return false;
+  if (starting || !initialized) await initAds();
+  if (isAdsRemoved()) return true;
+  if (!initialized || !isOnline()) return false;
 
   try {
     if (!rewardedReady) await preloadRewarded();

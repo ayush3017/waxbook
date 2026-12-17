@@ -55,26 +55,39 @@ export function puzzleCode(level: ChromaPosterLevel): string {
   return (chapterFor(level.levelNumber)?.pages ? 'WB1-c' : 'WB1-p') + level.levelNumber;
 }
 
-export function readChallenge(input: string, theme: string, today = getTodayKey()): ChromaPosterLevel {
-  const code = input.match(/WB1-[a-z0-9-]+/)?.[0] ?? '';
+function challengeCode(input: string) {
+  return input.match(/WB1-[a-z0-9-]+/)?.[0] ?? '';
+}
+
+// On iOS every invite must resolve to a puzzle selected by the game itself.
+export function readBuiltInChallenge(input: string, theme: string, today = getTodayKey()): ChromaPosterLevel {
+  const code = challengeCode(input);
   const body = code.slice(5);
   const invalid = new Error('Check the Waxbook code and try again.');
-  if (!body || body.length > maxMoves * 3) throw invalid;
-  const id = Number(body);
-  if (code.startsWith('WB1-i') && Number.isInteger(id) && id >= 0 && id < freeBooks * 3) {
-    return { ...illustration(id, theme), challenge: code };
-  }
-  if (code.startsWith('WB1-p') && Number.isInteger(id) && id > 0 && id <= 999999) {
-    const level = chapterFor(id)?.pages ? legacyPoster(id, theme) : getChromaPosterLevel(id, theme);
-    return { ...level, challenge: code };
-  }
-  if (code.startsWith('WB1-c') && Number.isInteger(id) && chapterFor(id)?.pages) {
-    return { ...getChromaPosterLevel(id, theme), challenge: code };
-  }
   if (code.startsWith('WB1-t') && /^20\d\d-\d\d-\d\d$/.test(body) && moveDay(body, 0) === body) {
     return { ...dailyPage(body, theme), challenge: code, isDaily: body === today };
   }
-  if (!code.startsWith('WB1-d') || body.length % 3 || !/^[a-z0-9]+$/.test(body)) throw invalid;
+  if (!/^WB1-[ipc](0|[1-9]\d{0,5})$/.test(code)) throw invalid;
+  const id = Number(body);
+  if (code.startsWith('WB1-i') && id < freeBooks * 3) {
+    return { ...illustration(id, theme), challenge: code };
+  }
+  if (code.startsWith('WB1-p') && id > 0) {
+    const level = chapterFor(id)?.pages ? legacyPoster(id, theme) : getChromaPosterLevel(id, theme);
+    return { ...level, challenge: code };
+  }
+  if (code.startsWith('WB1-c') && chapterFor(id)?.pages) {
+    return { ...getChromaPosterLevel(id, theme), challenge: code };
+  }
+  throw invalid;
+}
+
+export function readChallenge(input: string, theme: string, today = getTodayKey()): ChromaPosterLevel {
+  const code = challengeCode(input);
+  if (!code.startsWith('WB1-d')) return readBuiltInChallenge(code, theme, today);
+  const body = code.slice(5);
+  const invalid = new Error('Check the Waxbook code and try again.');
+  if (body.length > maxMoves * 3 || body.length % 3 || !/^[a-z0-9]+$/.test(body)) throw invalid;
   const original = getFreePressSandbox(theme);
   const tools: StampTool[] = [];
   const solution: SolutionStep[] = [];

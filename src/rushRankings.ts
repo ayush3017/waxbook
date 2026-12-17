@@ -1,17 +1,49 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { getTodayKey, nativeRushStart, weekOf } from './game/calendar';
 import { button, node } from './notebookUI';
 import { leaderboard, service } from './services/community';
 
+interface GameCenterState {
+  authenticated: boolean;
+}
+
 interface NativeLeaderboard {
+  signIn(): Promise<GameCenterState>;
+  addListener(
+    name: 'authenticationChanged',
+    fn: (state: GameCenterState) => void
+  ): Promise<PluginListenerHandle>;
   show(): Promise<void>;
   submit(entry: { score: number; weekStartMs: number }): Promise<void>;
 }
 
 const platformBoard = registerPlugin<NativeLeaderboard>('WaxbookLeaderboard');
 const native = Capacitor.isNativePlatform();
-const provider = Capacitor.getPlatform() === 'ios' ? 'Game Center' : 'Google Play Games';
+const ios = Capacitor.getPlatform() === 'ios';
+const provider = ios ? 'Game Center' : 'Google Play Games';
 let pending = false;
+let connected = false;
+let signingIn = false;
+let updateConnection: (() => void) | undefined;
+
+export async function startGameCenter() {
+  if (!ios || !Capacitor.isPluginAvailable('WaxbookLeaderboard')) return;
+  signingIn = true;
+  void platformBoard
+    .addListener('authenticationChanged', (state) => {
+      connected = state.authenticated;
+      updateConnection?.();
+    })
+    .catch(() => {});
+  try {
+    connected = (await platformBoard.signIn()).authenticated;
+  } catch {
+    connected = false;
+  } finally {
+    signingIn = false;
+    updateConnection?.();
+  }
+}
 
 export function currentRushWeek() {
   return native ? new Date(nativeRushStart()).toISOString().slice(0, 10) : weekOf(getTodayKey());
@@ -33,8 +65,22 @@ export function showRushRankings(
     controls.append(view);
     const canPost = Number.isSafeInteger(best) && best > 0 && best <= 2000000 && best % 50 === 0;
     if (canPost) controls.append(post);
+    ranks.append(node('h4', provider));
+    if (ios) {
+      const connection = node('p');
+      connection.setAttribute('role', 'status');
+      ranks.append(connection);
+      updateConnection = () => {
+        connection.textContent = signingIn
+          ? 'Checking Game Center…'
+          : connected
+            ? 'Signed in to Game Center.'
+            : 'Playing locally. You can sign in under Settings → Game Center.';
+        view.disabled = post.disabled = signingIn || pending;
+      };
+      updateConnection();
+    }
     ranks.append(
-      node('h4', provider),
       node(
         'p',
         (canPost
@@ -50,7 +96,7 @@ export function showRushRankings(
     );
 
     async function run(submit: boolean) {
-      if (pending) return;
+      if (signingIn || pending) return;
       const weekStartMs = nativeRushStart();
       if (new Date(weekStartMs).toISOString().slice(0, 10) !== week) return refresh();
       if (!navigator.onLine) {
@@ -67,15 +113,22 @@ export function showRushRankings(
           await platformBoard.show();
           status.textContent = '';
         }
+        if (ios) connected = true;
       } catch (error) {
         const code = (error as { code?: string } | null)?.code;
+        if (ios && code === 'SIGN_IN_REQUIRED') connected = false;
         if (code === 'WEEK_ENDED' && week !== currentRushWeek() && ranks.isConnected) return refresh();
+        if (code === 'NO_ACTIVE_WEEK') {
+          status.textContent = 'No Weekly Rush leaderboard is active yet. Your best stays on this device.';
+          return;
+        }
         status.textContent =
           code === 'SIGN_IN_REQUIRED'
             ? 'Sign in to ' + provider + ' to continue. Your best stays on this device.'
             : provider + ' is unavailable. Your best stays on this device.';
       } finally {
         pending = view.disabled = post.disabled = false;
+        updateConnection?.();
       }
     }
     return;
