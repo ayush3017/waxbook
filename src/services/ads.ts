@@ -9,8 +9,11 @@ import {
   RewardAdPluginEvents,
 } from '@capacitor-community/admob';
 
-// Flip to `false` and fill PROD_IDS below before App Store / Play Store release.
-const USE_TEST_ADS = true;
+// Flip per platform once its PROD_IDS below are filled in.
+const USE_TEST_ADS = {
+  ios: false,
+  android: true,
+} as const;
 
 const ADS_REMOVED_KEY = 'chromapress_ads_removed_v1';
 const INTERSTITIAL_MIN_COOLDOWN_MS = 90_000;
@@ -37,8 +40,8 @@ const PROD_IDS = {
   },
   ios: {
     banner: 'REPLACE_WITH_IOS_BANNER_ID',
-    interstitial: 'REPLACE_WITH_IOS_INTERSTITIAL_ID',
-    rewarded: 'REPLACE_WITH_IOS_REWARDED_ID',
+    interstitial: 'ca-app-pub-7995499236973899/1088301365',
+    rewarded: 'ca-app-pub-7995499236973899/8418007374',
   },
 } as const;
 
@@ -66,9 +69,20 @@ export function canAccessOnlineFeature(): boolean {
   return isAdsRemoved() || isOnline();
 }
 
-function getAdIds() {
-  const table = USE_TEST_ADS ? TEST_IDS : PROD_IDS;
-  return Capacitor.getPlatform() === 'ios' ? table.ios : table.android;
+type AdSlot = 'banner' | 'interstitial' | 'rewarded';
+
+function isTestingPlatform(): boolean {
+  return Capacitor.getPlatform() === 'ios' ? USE_TEST_ADS.ios : USE_TEST_ADS.android;
+}
+
+function getAdId(slot: AdSlot): { adId: string; isTesting: boolean } {
+  const platform = Capacitor.getPlatform() === 'ios' ? 'ios' : 'android';
+  const prodId = PROD_IDS[platform][slot];
+  const useTest = USE_TEST_ADS[platform] || prodId.startsWith('REPLACE_');
+  return {
+    adId: useTest ? TEST_IDS[platform][slot] : prodId,
+    isTesting: useTest,
+  };
 }
 
 export function isAdsRemoved(): boolean {
@@ -164,9 +178,10 @@ export async function preloadInterstitial(): Promise<void> {
 
   interstitialLoading = true;
   try {
+    const { adId, isTesting } = getAdId('interstitial');
     await AdMob.prepareInterstitial({
-      adId: getAdIds().interstitial,
-      isTesting: USE_TEST_ADS,
+      adId,
+      isTesting,
       npa: nonPersonalizedAds,
     });
     interstitialReady = true;
@@ -183,9 +198,10 @@ export async function preloadRewarded(): Promise<void> {
 
   rewardedLoading = true;
   try {
+    const { adId, isTesting } = getAdId('rewarded');
     await AdMob.prepareRewardVideoAd({
-      adId: getAdIds().rewarded,
-      isTesting: USE_TEST_ADS,
+      adId,
+      isTesting,
       npa: nonPersonalizedAds,
     });
     rewardedReady = true;
@@ -212,7 +228,7 @@ export async function initAds(): Promise<void> {
   if (initialized || !isOnline()) return;
   try {
     await AdMob.initialize({
-      initializeForTesting: USE_TEST_ADS,
+      initializeForTesting: isTestingPlatform(),
       maxAdContentRating: MaxAdContentRating.General,
     });
     initialized = true;
@@ -231,11 +247,12 @@ export async function initAds(): Promise<void> {
 export async function showBanner(): Promise<void> {
   if (!Capacitor.isNativePlatform() || !initialized || isAdsRemoved() || bannerVisible) return;
   try {
+    const { adId, isTesting } = getAdId('banner');
     await AdMob.showBanner({
-      adId: getAdIds().banner,
+      adId,
       adSize: BannerAdSize.ADAPTIVE_BANNER,
       position: BannerAdPosition.BOTTOM_CENTER,
-      isTesting: USE_TEST_ADS,
+      isTesting,
       npa: nonPersonalizedAds,
     });
     bannerVisible = true;
