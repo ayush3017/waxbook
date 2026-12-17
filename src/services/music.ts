@@ -4,9 +4,15 @@ let audioCtx: AudioContext | null = null;
 let masterGain: GainNode | null = null;
 let noiseBuffer: AudioBuffer | null = null;
 
+const MASTER_VOLUME = 0.26;
+
 let musicEnabled = true;
 let started = false;
 let step = 0;
+let lifecycleBound = false;
+let lastAudioTime = -1;
+let stalledTicks = 0;
+let lastResumeAttemptMs = 0;
 
 // Sunny studio jazz-hop progression: Gmaj7 -> Em9 -> Cmaj7 -> D13
 const CHORDS: number[][] = [
@@ -17,25 +23,175 @@ const CHORDS: number[][] = [
 ];
 const MELODY = [587.33, 659.25, 739.99, 880.0, 739.99, 659.25, 587.33, 493.88];
 
+function getAudioContextCtor(): typeof AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  return (
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext ||
+    null
+  );
+}
+
+function buildGraph(): AudioContext | null {
+  const AudioCtx = getAudioContextCtor();
+  if (!AudioCtx) return null;
+
+  if (audioCtx) {
+    try {
+      audioCtx.onstatechange = null;
+      if (audioCtx.state !== 'closed') {
+        void audioCtx.close().catch(() => {});
+      }
+    } catch {
+      // ignore teardown errors
+    }
+  }
+
+  const nextCtx = new AudioCtx();
+  audioCtx = nextCtx;
+  lastAudioTime = -1;
+  stalledTicks = 0;
+
+  masterGain = nextCtx.createGain();
+  masterGain.gain.value = musicEnabled ? MASTER_VOLUME : 0.0001;
+  masterGain.connect(nextCtx.destination);
+
+  const len = Math.floor(nextCtx.sampleRate * 0.04);
+  noiseBuffer = nextCtx.createBuffer(1, len, nextCtx.sampleRate);
+  const data = noiseBuffer.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+
+  nextCtx.onstatechange = () => {
+    if (audioCtx !== nextCtx) return;
+    if (
+      started &&
+      musicEnabled &&
+      typeof document !== 'undefined' &&
+      !document.hidden &&
+      nextCtx.state !== 'running'
+    ) {
+      window.setTimeout(() => resumeAudioContext(false), 150);
+    }
+  };
+
+  return nextCtx;
+}
+
+function playSilentUnlockPulse(ctx: AudioContext): void {
+  try {
+    const buf = ctx.createBuffer(1, 1, ctx.sampleRate);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(ctx.destination);
+    src.start(0);
+  } catch {
+    // ignore
+  }
+}
+
+function resumeAudioContext(fromGesture: boolean): void {
+  if (!started || !musicEnabled) return;
+  if (typeof document !== 'undefined' && document.hidden) return;
+
+  if (!audioCtx || audioCtx.state === 'closed') {
+    buildGraph();
+  }
+  if (!audioCtx) return;
+
+  if (fromGesture && (audioCtx.state as string) === 'interrupted') {
+    const rebuilt = buildGraph();
+    if (rebuilt) {
+      playSilentUnlockPulse(rebuilt);
+      void rebuilt.resume().catch(() => {});
+    }
+    return;
+  }
+
+  if (audioCtx.state !== 'running') {
+    const nowMs = Date.now();
+    if (!fromGesture && nowMs - lastResumeAttemptMs < 120) return;
+    lastResumeAttemptMs = nowMs;
+
+    const targetCtx = audioCtx;
+    if (fromGesture) {
+      playSilentUnlockPulse(targetCtx);
+    }
+    void targetCtx
+      .resume()
+      .then(() => {
+        if (audioCtx === targetCtx && fromGesture && targetCtx.state !== 'running') {
+          const rebuilt = buildGraph();
+          if (rebuilt) {
+            playSilentUnlockPulse(rebuilt);
+            void rebuilt.resume().catch(() => {});
+          }
+        }
+      })
+      .catch(() => {
+        if (audioCtx === targetCtx && fromGesture) {
+          const rebuilt = buildGraph();
+          if (rebuilt) {
+            playSilentUnlockPulse(rebuilt);
+            void rebuilt.resume().catch(() => {});
+          }
+        }
+      });
+  }
+}
+
+function bindLifecycle(): void {
+  if (lifecycleBound || typeof window === 'undefined' || typeof document === 'undefined') return;
+  lifecycleBound = true;
+
+  const scheduleForegroundResume = () => {
+    if (!started || !musicEnabled || document.hidden) return;
+    stalledTicks = 0;
+    resumeAudioContext(false);
+    window.setTimeout(() => resumeAudioContext(false), 250);
+    window.setTimeout(() => resumeAudioContext(false), 750);
+  };
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      stalledTicks = 0;
+      if (audioCtx && audioCtx.state === 'running') {
+        void audioCtx.suspend().catch(() => {});
+      }
+    } else {
+      scheduleForegroundResume();
+    }
+  });
+
+  window.addEventListener('pageshow', scheduleForegroundResume);
+  window.addEventListener('focus', scheduleForegroundResume);
+
+  const onUserGesture = () => {
+    if (!started || !musicEnabled) return;
+    if (stalledTicks > 0) {
+      const rebuilt = buildGraph();
+      if (rebuilt) {
+        playSilentUnlockPulse(rebuilt);
+        void rebuilt.resume().catch(() => {});
+      }
+      return;
+    }
+    if (!audioCtx || audioCtx.state !== 'running') {
+      resumeAudioContext(true);
+    }
+  };
+  window.addEventListener('pointerdown', onUserGesture, { passive: true, capture: true });
+  window.addEventListener('touchstart', onUserGesture, { passive: true, capture: true });
+}
+
 function ensureGraph(): AudioContext | null {
   if (typeof window === 'undefined') return null;
-  if (!audioCtx) {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return null;
-    audioCtx = new AudioCtx();
-
-    masterGain = audioCtx.createGain();
-    masterGain.gain.value = musicEnabled ? 0.095 : 0.0001;
-    masterGain.connect(audioCtx.destination);
-
-    const len = Math.floor(audioCtx.sampleRate * 0.04);
-    noiseBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
-    const data = noiseBuffer.getChannelData(0);
-    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+  bindLifecycle();
+  if (!audioCtx || audioCtx.state === 'closed') {
+    buildGraph();
   }
-  if (audioCtx.state === 'suspended') void audioCtx.resume();
+  if (audioCtx && audioCtx.state !== 'running') {
+    void audioCtx.resume().catch(() => {});
+  }
   return audioCtx;
 }
 
@@ -100,8 +256,29 @@ function playBrush(now: number, accent: boolean): void {
 }
 
 function tickGroove(): void {
-  if (!musicEnabled || !audioCtx || !masterGain || audioCtx.state !== 'running') return;
+  if (!musicEnabled || !audioCtx || !masterGain) return;
+  if (typeof document !== 'undefined' && document.hidden) return;
+  if (audioCtx.state !== 'running') {
+    const nowMs = Date.now();
+    if (nowMs - lastResumeAttemptMs >= 1000) {
+      resumeAudioContext(false);
+    }
+    return;
+  }
+
   const now = audioCtx.currentTime;
+  if (lastAudioTime >= 0 && now === lastAudioTime) {
+    stalledTicks += 1;
+    if (stalledTicks >= 4) {
+      stalledTicks = 0;
+      const rebuilt = buildGraph();
+      if (rebuilt) void rebuilt.resume().catch(() => {});
+    }
+    return;
+  }
+  stalledTicks = 0;
+  lastAudioTime = now;
+
   const bar = Math.floor(step / 8) % CHORDS.length;
   const sub = step % 8;
 
@@ -123,9 +300,12 @@ function tickGroove(): void {
 
 export function startStudioMusic(): void {
   const ctx = ensureGraph();
-  if (!ctx || started) return;
-  started = true;
-  window.setInterval(tickGroove, 288); // 104 BPM 8th-note groove
+  if (!ctx) return;
+  if (!started) {
+    started = true;
+    window.setInterval(tickGroove, 288); // 104 BPM 8th-note groove
+  }
+  resumeAudioContext(true);
 }
 
 export function isMusicEnabled(): boolean {
@@ -138,7 +318,11 @@ export function setMusicEnabled(next: boolean): void {
   if (ctx && masterGain) {
     const now = ctx.currentTime;
     masterGain.gain.cancelScheduledValues(now);
-    masterGain.gain.setTargetAtTime(next ? 0.095 : 0.0001, now, 0.14);
+    masterGain.gain.setTargetAtTime(next ? MASTER_VOLUME : 0.0001, now, 0.14);
   }
-  if (next && !started) startStudioMusic();
+  if (next && !started) {
+    startStudioMusic();
+  } else if (next) {
+    resumeAudioContext(true);
+  }
 }

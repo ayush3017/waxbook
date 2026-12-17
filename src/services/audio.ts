@@ -6,6 +6,14 @@ let soundEnabled = true;
 
 function ensureContext(): AudioContext | null {
   if (!soundEnabled || typeof window === 'undefined') return null;
+  if (ctx && (ctx.state === 'closed' || (ctx.state as string) === 'interrupted')) {
+    try {
+      if (ctx.state !== 'closed') void ctx.close().catch(() => {});
+    } catch {
+      // ignore
+    }
+    ctx = null;
+  }
   if (!ctx) {
     const AudioCtx =
       window.AudioContext ||
@@ -14,8 +22,8 @@ function ensureContext(): AudioContext | null {
     ctx = new AudioCtx();
     createNoiseBuffer(ctx);
   }
-  if (ctx.state === 'suspended') {
-    void ctx.resume();
+  if (ctx.state !== 'running') {
+    void ctx.resume().catch(() => {});
   }
   return ctx;
 }
