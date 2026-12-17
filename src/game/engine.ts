@@ -421,7 +421,7 @@ export class ChromaPressEngine {
   private computeSheetLayout(): void {
     const isRush = Boolean(this.level?.isRush);
     const isSandbox = Boolean(this.level?.isSandbox);
-    const topSpace = isSandbox ? 116 : isRush ? 186 : 162;
+    const topSpace = isSandbox ? 132 : isRush ? 186 : 162;
     const bottomSpace = 172;
     const availW = Math.min(this.width - 30, 386);
     const availH = Math.max(200, this.height - topSpace - bottomSpace);

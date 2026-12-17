@@ -705,13 +705,13 @@ btnSandbox.addEventListener('click', () => {
   playUiTap();
   triggerUiTap();
   sandboxMirrorIdx = 0;
-  btnSbMirror.textContent = 'MIRROR: OFF';
+  btnSbMirror.textContent = 'FOLD: OFF';
   loadPoster(getFreePressSandbox(save.themeId));
 });
 
 btnSbMirror.addEventListener('click', () => {
   const modes: MirrorMode[] = ['none', 'vertical', 'horizontal'];
-  const labels = ['MIRROR: OFF', 'MIRROR: ∥ V', 'MIRROR: ═ H'];
+  const labels = ['FOLD: OFF', 'FOLD: ∥ V', 'FOLD: ═ H'];
   sandboxMirrorIdx = (sandboxMirrorIdx + 1) % modes.length;
   btnSbMirror.textContent = labels[sandboxMirrorIdx];
   engine.setSandboxMirror(modes[sandboxMirrorIdx]);

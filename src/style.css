@@ -380,43 +380,52 @@ button {
 /* Sandbox & Rush Strips */
 .sandbox-header {
   position: fixed;
-  top: calc(max(8px, env(safe-area-inset-top)) + 48px);
+  top: calc(max(8px, env(safe-area-inset-top)) + 46px);
   left: 50%;
   transform: translateX(-50%);
   width: min(94vw, 416px);
-  padding: 6px 10px;
+  padding: 6px 10px 8px;
   border-radius: var(--sketch-radius);
   border: 2px solid var(--ink-black);
   background: var(--paper);
   box-shadow: 3px 3px 0 rgba(43, 38, 35, 0.32);
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  gap: 5px;
   z-index: 12;
 }
 
 .sb-title {
   font-family: var(--display-font);
-  font-size: 19px;
+  font-size: 18px;
+  line-height: 1;
   font-weight: 700;
+  text-align: center;
 }
 
 .sb-controls {
-  display: flex;
-  gap: 5px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
 }
 
 .sb-chip {
-  height: 28px;
-  padding: 0 9px;
+  height: 29px;
+  padding: 0 6px;
   border-radius: 8px 4px 7px 5px;
   border: 1.8px solid var(--ink-black);
   background: #fff2a6;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 700;
   color: var(--ink-black);
   cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .sb-chip.sb-danger {
