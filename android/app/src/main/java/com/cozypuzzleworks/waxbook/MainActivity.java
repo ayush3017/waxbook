@@ -1,4 +1,4 @@
-package com.tactilegames.waxbook;
+package com.cozypuzzleworks.waxbook;
 
 import android.os.Bundle;
 import androidx.activity.EdgeToEdge;

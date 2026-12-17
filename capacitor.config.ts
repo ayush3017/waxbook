@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.tactilegames.waxbook',
+  appId: 'com.cozypuzzleworks.waxbook',
   appName: 'Waxbook',
   webDir: 'dist',
   backgroundColor: '#dfd4be',

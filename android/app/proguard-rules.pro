@@ -5,4 +5,4 @@
     @com.getcapacitor.PluginMethod <methods>;
     @android.webkit.JavascriptInterface <methods>;
 }
--keep class com.tactilegames.waxbook.** { *; }
+-keep class com.cozypuzzleworks.waxbook.** { *; }
