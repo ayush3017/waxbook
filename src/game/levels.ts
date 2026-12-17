@@ -1098,9 +1098,12 @@ function buildProceduralPoster(
       const row = clamped.row;
       const res = applyStampToSheet(grid, tape, fixedMask, gridSize, tool, col, row, rot, mirror);
       let changed = 0;
+      let remainingInk = 0;
       for (let i = 0; i < grid.length; i++) {
         if (res.nextGrid[i] !== grid[i]) changed++;
+        if (res.nextGrid[i] > 0) remainingInk++;
       }
+      if (tool.ink === INK_BLEACH && remainingInk < 4) continue;
       if (changed >= 2 || (tool.ink === INK_BLEACH && changed >= 1)) {
         bestStep = { toolIndex, col, row, rot };
         grid = res.nextGrid;
