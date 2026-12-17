@@ -1,57 +1,732 @@
 import './style.css';
-import { initAds } from './services/ads';
-import { triggerStampPress } from './services/haptics';
+import { ChromaPressEngine, renderTargetThumbnail } from './game/engine';
+import {
+  computeStars,
+  getChromaPosterLevel,
+  getDailyPosterLevel,
+  getFreePressSandbox,
+  getPressRushPoster,
+  getRotatedOffsets,
+  INK_BLEACH,
+  INK_TAPE,
+  TOTAL_HANDCRAFTED_POSTERS,
+  type ChromaPosterLevel,
+  type MirrorMode,
+  type StampShapeId,
+  type StampTool,
+} from './game/levels';
+import { getRisoPaletteForLevel, RISO_PALETTES } from './game/palettes';
+import {
+  getTodayKey,
+  getTotalStars,
+  loadSave,
+  persistSave,
+  recordDailyWin,
+  recordPosterWin,
+  recordRushScore,
+  type SaveData,
+} from './game/storage';
+import {
+  canAccessOnlineFeature,
+  initAds,
+  maybeShowInterstitialAfterLevel,
+  setAdsMuted,
+  showRewarded,
+} from './services/ads';
+import {
+  isSoundEnabled,
+  playRushTick,
+  playStarChime,
+  playUiTap,
+  setSoundEnabled,
+  unlockAudio,
+} from './services/audio';
+import { isHapticsEnabled, setHapticsEnabled, triggerUiTap } from './services/haptics';
+import { isMusicEnabled, setMusicEnabled, startStudioMusic } from './services/music';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
-const ctx = canvas.getContext('2d')!;
+const targetThumbEl = document.getElementById('target-thumb') as HTMLCanvasElement;
+const targetStripEl = document.getElementById('target-strip') as HTMLElement;
+const btnPeekTarget = document.getElementById('btn-peek-target') as HTMLButtonElement;
+const peekLabelEl = document.getElementById('peek-label') as HTMLElement;
+const levelBadgeEl = document.getElementById('level-badge') as HTMLElement;
+const levelSubtitleEl = document.getElementById('level-subtitle') as HTMLElement;
+const matchLabelEl = document.getElementById('match-label') as HTMLElement;
+const matchBarFillEl = document.getElementById('match-bar-fill') as HTMLElement;
+const pressesChipEl = document.getElementById('presses-chip') as HTMLElement;
+const statusPillEl = document.getElementById('status-pill') as HTMLElement;
+const stampTrayEl = document.getElementById('stamp-tray') as HTMLElement;
+const btnRotate = document.getElementById('btn-rotate') as HTMLButtonElement;
+const rotDegEl = document.getElementById('rot-deg') as HTMLElement;
+
+const rushBarEl = document.getElementById('rush-bar') as HTMLElement;
+const rushTimerEl = document.getElementById('rush-timer') as HTMLElement;
+const rushScoreEl = document.getElementById('rush-score') as HTMLElement;
+const rushComboEl = document.getElementById('rush-combo') as HTMLElement;
+const btnRushSkip = document.getElementById('btn-rush-skip') as HTMLButtonElement;
+
+const sandboxBarEl = document.getElementById('sandbox-bar') as HTMLElement;
+const btnSbMirror = document.getElementById('btn-sb-mirror') as HTMLButtonElement;
+const btnSbShape = document.getElementById('btn-sb-shape') as HTMLButtonElement;
+const btnSbClear = document.getElementById('btn-sb-clear') as HTMLButtonElement;
+
+const btnLevelHeader = document.getElementById('btn-level-header') as HTMLButtonElement;
+const btnUndo = document.getElementById('btn-undo') as HTMLButtonElement;
+const btnReset = document.getElementById('btn-reset') as HTMLButtonElement;
+const btnHint = document.getElementById('btn-hint') as HTMLButtonElement;
+const btnThemes = document.getElementById('btn-themes') as HTMLButtonElement;
+const btnMusic = document.getElementById('btn-music') as HTMLButtonElement;
+const btnSound = document.getElementById('btn-sound') as HTMLButtonElement;
+const btnHaptics = document.getElementById('btn-haptics') as HTMLButtonElement;
+
+const btnLevels = document.getElementById('btn-levels') as HTMLButtonElement;
+const btnRush = document.getElementById('btn-rush') as HTMLButtonElement;
+const btnDaily = document.getElementById('btn-daily') as HTMLButtonElement;
+const dailyBtnLabel = document.getElementById('daily-btn-label') as HTMLElement;
+const btnSandbox = document.getElementById('btn-sandbox') as HTMLButtonElement;
+
+const victoryOverlayEl = document.getElementById('victory-overlay') as HTMLElement;
+const victoryKickerEl = document.getElementById('victory-kicker') as HTMLElement;
+const victoryStarsEl = document.getElementById('victory-stars') as HTMLElement;
+const victoryTitleEl = document.getElementById('victory-title') as HTMLElement;
+const victoryStatsEl = document.getElementById('victory-stats') as HTMLElement;
+const btnReplay = document.getElementById('btn-replay') as HTMLButtonElement;
+const btnNext = document.getElementById('btn-next') as HTMLButtonElement;
+
+const sheetOverlayEl = document.getElementById('sheet-overlay') as HTMLElement;
+const sheetTitleEl = document.getElementById('sheet-title') as HTMLElement;
+const sheetBodyEl = document.getElementById('sheet-body') as HTMLElement;
+const btnSheetClose = document.getElementById('btn-sheet-close') as HTMLButtonElement;
+
+let save: SaveData = loadSave();
+let activeLevel: ChromaPosterLevel = getChromaPosterLevel(save.currentLevel, save.themeId);
+let outOfPressesModal = false;
+let rushCompleteModal = false;
+
+// ⚡ PRESS RUSH (60s Arcade Mode)
+let rushActive = false;
+let rushTimeLeft = 60;
+let rushScore = 0;
+let rushCombo = 1;
+let rushMaxCombo = 1;
+let rushClearedCount = 0;
+let rushStageIndex = 0;
+let rushTimerId: number | null = null;
+let lastWholeSec = 60;
+
+// Sandbox shape cycling
+const SANDBOX_SHAPES: StampShapeId[] = ['block2', 'bar3', 'L4', 'T4', 'plus', 'diag3', 'frame', 'single'];
+let sandboxMirrorIdx = 0;
+let sandboxShapeIdx = 0;
 
 void initAds();
 
-function resize() {
+function drawStampMiniCanvas(
+  mini: HTMLCanvasElement,
+  tool: StampTool,
+  rot: 0 | 1 | 2 | 3,
+  level: ChromaPosterLevel
+): void {
+  const ctx = mini.getContext('2d');
+  if (!ctx) return;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = window.innerWidth * dpr;
-  canvas.height = window.innerHeight * dpr;
+  const sz = 38;
+  mini.width = sz * dpr;
+  mini.height = sz * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  drawPlaceholder();
+  ctx.clearRect(0, 0, sz, sz);
+
+  const offsets = getRotatedOffsets(tool.shape, rot);
+  let minC = Infinity;
+  let maxC = -Infinity;
+  let minR = Infinity;
+  let maxR = -Infinity;
+  for (const o of offsets) {
+    if (o.dc < minC) minC = o.dc;
+    if (o.dc > maxC) maxC = o.dc;
+    if (o.dr < minR) minR = o.dr;
+    if (o.dr > maxR) maxR = o.dr;
+  }
+  const cols = maxC - minC + 1;
+  const rows = maxR - minR + 1;
+  const cell = Math.min(11, Math.floor(32 / Math.max(cols, rows)));
+  const totalW = cols * cell;
+  const totalH = rows * cell;
+  const ox = Math.floor((sz - totalW) / 2);
+  const oy = Math.floor((sz - totalH) / 2);
+
+  const p = level.palette;
+  for (const o of offsets) {
+    const x = ox + (o.dc - minC) * cell;
+    const y = oy + (o.dr - minR) * cell;
+    const ink = o.slot === 1 && tool.secondaryInk !== undefined ? tool.secondaryInk : tool.ink;
+    if (ink === INK_BLEACH) {
+      ctx.fillStyle = '#ffffff';
+    } else if (ink === INK_TAPE) {
+      ctx.fillStyle = p.tapeColor;
+    } else {
+      ctx.fillStyle = p.mixes[ink] ?? p.inkBlack;
+    }
+    ctx.fillRect(x + 0.8, y + 0.8, cell - 1.6, cell - 1.6);
+    ctx.strokeStyle = p.inkBlack;
+    ctx.lineWidth = 1.3;
+    ctx.strokeRect(x + 0.8, y + 0.8, cell - 1.6, cell - 1.6);
+  }
 }
 
-function drawPlaceholder() {
-  const w = window.innerWidth;
-  const h = window.innerHeight;
-  ctx.fillStyle = '#f6f1e7';
-  ctx.fillRect(0, 0, w, h);
+function renderStampTray(selectedIdx: number, rot: 0 | 1 | 2 | 3): void {
+  stampTrayEl.innerHTML = '';
+  activeLevel.tools.forEach((tool, idx) => {
+    const btn = document.createElement('button');
+    btn.className = `stamp-card${idx === selectedIdx ? ' selected' : ''}`;
+    btn.title = idx === selectedIdx ? 'Tap again to rotate 90°' : `Select ${tool.label}`;
 
-  ctx.save();
-  ctx.globalCompositeOperation = 'multiply';
-  ctx.fillStyle = '#00b4d8';
-  ctx.beginPath();
-  ctx.arc(w / 2 - 28, h / 2 - 20, 42, 0, Math.PI * 2);
-  ctx.fill();
+    const mini = document.createElement('canvas');
+    mini.className = 'stamp-mini-canvas';
+    drawStampMiniCanvas(mini, tool, idx === selectedIdx ? rot : 0, activeLevel);
 
-  ctx.fillStyle = '#ff3b8d';
-  ctx.beginPath();
-  ctx.arc(w / 2 + 28, h / 2 - 20, 42, 0, Math.PI * 2);
-  ctx.fill();
+    const lbl = document.createElement('span');
+    lbl.className = 'stamp-label';
+    lbl.textContent = tool.label;
 
-  ctx.fillStyle = '#ffd60a';
-  ctx.beginPath();
-  ctx.arc(w / 2, h / 2 - 58, 42, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  ctx.fillStyle = '#1c1917';
-  ctx.font = '800 28px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('CHROMA PRESS', w / 2, h / 2 + 64);
-
-  ctx.fillStyle = '#78716c';
-  ctx.font = '500 14px system-ui, sans-serif';
-  ctx.fillText('Repo ready — tap to test stamp thump', w / 2, h / 2 + 92);
+    btn.append(mini, lbl);
+    btn.addEventListener('click', () => {
+      engine.selectTool(idx);
+    });
+    stampTrayEl.appendChild(btn);
+  });
+  rotDegEl.textContent = `${rot * 90}°`;
 }
 
-canvas.addEventListener('pointerdown', () => {
-  void triggerStampPress();
+function updateRushHud(): void {
+  const secs = Math.max(0, Math.ceil(rushTimeLeft));
+  rushTimerEl.textContent = `⏱ ${secs}s`;
+  rushTimerEl.classList.toggle('urgent', secs <= 10);
+  rushScoreEl.textContent = `SCORE ${rushScore.toLocaleString()}`;
+  rushComboEl.textContent = rushCombo >= 4 ? `x${rushCombo} 🔥` : `x${rushCombo}`;
+  rushComboEl.classList.toggle('fever', rushCombo >= 3);
+}
+
+function stopRushTimer(): void {
+  if (rushTimerId !== null) {
+    window.clearInterval(rushTimerId);
+    rushTimerId = null;
+  }
+  rushActive = false;
+}
+
+function finishPressRush(): void {
+  stopRushTimer();
+  rushCompleteModal = true;
+  outOfPressesModal = false;
+  save = recordRushScore(save, rushScore);
+  const stars = rushClearedCount >= 8 ? 3 : rushClearedCount >= 4 ? 2 : 1;
+
+  victoryKickerEl.textContent = '⚡ PRESS RUSH COMPLETE';
+  victoryTitleEl.textContent = `${rushScore.toLocaleString()} PTS`;
+  victoryStatsEl.textContent = `${rushClearedCount} Prints · Max x${rushMaxCombo} · Best ${save.bestRushScore.toLocaleString()}`;
+  btnReplay.textContent = 'POSTERS';
+  btnNext.textContent = 'RUSH AGAIN ⚡';
+  victoryOverlayEl.classList.remove('hidden');
+  animateStars(stars, true);
+}
+
+function startPressRush(): void {
+  stopRushTimer();
+  rushActive = true;
+  rushCompleteModal = false;
+  rushTimeLeft = 60;
+  lastWholeSec = 60;
+  rushScore = 0;
+  rushCombo = 1;
+  rushMaxCombo = 1;
+  rushClearedCount = 0;
+  rushStageIndex = 0;
+  updateRushHud();
+
+  loadPoster(getPressRushPoster(0, save.themeId));
+
+  rushTimerId = window.setInterval(() => {
+    if (!rushActive) return;
+    rushTimeLeft -= 0.1;
+    const whole = Math.max(0, Math.ceil(rushTimeLeft));
+    if (whole !== lastWholeSec) {
+      lastWholeSec = whole;
+      if (whole <= 10 && whole > 0) {
+        playRushTick(whole <= 5);
+      }
+    }
+    updateRushHud();
+    if (rushTimeLeft <= 0) {
+      finishPressRush();
+    }
+  }, 100);
+}
+
+function animateStars(count: number, visible = true): void {
+  victoryStarsEl.classList.toggle('hidden', !visible);
+  if (!visible) return;
+  const els = Array.from(victoryStarsEl.querySelectorAll<HTMLElement>('.star'));
+  els.forEach((el) => el.classList.remove('earned'));
+  for (let i = 0; i < count; i++) {
+    window.setTimeout(() => {
+      els[i]?.classList.add('earned');
+      playStarChime(i);
+    }, 160 + i * 160);
+  }
+}
+
+function updateNavState(): void {
+  const isDaily = Boolean(activeLevel.isDaily);
+  const isSandbox = Boolean(activeLevel.isSandbox);
+  const isRush = Boolean(activeLevel.isRush);
+
+  btnLevels.classList.toggle('active', !isDaily && !isSandbox && !isRush);
+  btnRush.classList.toggle('active', isRush);
+  btnDaily.classList.toggle('active', isDaily);
+  btnSandbox.classList.toggle('active', isSandbox);
+
+  const todayDone = save.dailyCompletedDates.includes(getTodayKey());
+  dailyBtnLabel.textContent = todayDone ? 'DAILY ✓' : 'DAILY';
+  rushBarEl.classList.toggle('hidden', !isRush);
+  sandboxBarEl.classList.toggle('hidden', !isSandbox);
+  targetStripEl.classList.toggle('hidden', isSandbox);
+  btnHint.classList.toggle('hidden', isSandbox || isRush);
+}
+
+const engine = new ChromaPressEngine(canvas, {
+  onStateChanged({ pressesLeft, matchPct, canUndo, selectedToolIndex, rotation }) {
+    btnUndo.disabled = !canUndo;
+    if (!activeLevel.isSandbox) {
+      matchLabelEl.textContent = `MATCH ${matchPct}%`;
+      matchBarFillEl.style.width = `${matchPct}%`;
+      pressesChipEl.textContent = `PRESSES: ${pressesLeft}`;
+      pressesChipEl.classList.toggle('low', pressesLeft <= 1);
+    }
+    renderStampTray(selectedToolIndex, rotation);
+  },
+  onPosterCleared(presses) {
+    outOfPressesModal = false;
+    rushCompleteModal = false;
+
+    if (activeLevel.isRush && rushActive) {
+      rushClearedCount += 1;
+      const parBonus = presses <= activeLevel.parPresses ? 1 : 0;
+      const pts = (250 + parBonus * 150) * rushCombo;
+      rushScore += pts;
+      const timeAdd = parBonus ? 5 : 3.5;
+      rushTimeLeft = Math.min(75, rushTimeLeft + timeAdd);
+      rushCombo = Math.min(5, rushCombo + 1);
+      rushMaxCombo = Math.max(rushMaxCombo, rushCombo);
+      updateRushHud();
+      rushStageIndex += 1;
+      loadPoster(getPressRushPoster(rushStageIndex, save.themeId));
+      statusPillEl.textContent = `⚡ +${pts} PTS · +${timeAdd}s · x${rushCombo} COMBO!`;
+      return;
+    }
+
+    const stars = computeStars(presses, activeLevel.parPresses);
+    if (activeLevel.isDaily && activeLevel.dailyDateKey) {
+      save = recordDailyWin(save, activeLevel.dailyDateKey);
+      victoryKickerEl.textContent = 'DAILY PROOF APPROVED';
+    } else {
+      save = recordPosterWin(save, activeLevel.levelNumber, presses, stars);
+      victoryKickerEl.textContent = `PRINT ${String(activeLevel.levelNumber).padStart(2, '0')} APPROVED`;
+      void maybeShowInterstitialAfterLevel(activeLevel.levelNumber);
+    }
+
+    victoryTitleEl.textContent = activeLevel.title;
+    victoryStatsEl.textContent = `${presses} Press${presses === 1 ? '' : 'es'} (Par ${activeLevel.parPresses})`;
+    btnReplay.textContent = 'REPRINT';
+    btnNext.textContent = 'NEXT PRINT →';
+    victoryOverlayEl.classList.remove('hidden');
+    animateStars(stars, true);
+    updateNavState();
+  },
+  onOutOfPresses() {
+    if (activeLevel.isRush && rushActive) {
+      rushCombo = 1;
+      rushTimeLeft = Math.max(0.5, rushTimeLeft - 2);
+      updateRushHud();
+      rushStageIndex += 1;
+      loadPoster(getPressRushPoster(rushStageIndex, save.themeId));
+      statusPillEl.textContent = 'Combo reset · Next Rush print!';
+      return;
+    }
+    outOfPressesModal = true;
+    rushCompleteModal = false;
+    victoryKickerEl.textContent = 'OUT OF PRESSES';
+    animateStars(0, false);
+    victoryTitleEl.textContent = 'Try a Fresh Sheet!';
+    victoryStatsEl.textContent = 'Tip: Tap TARGET to peek mismatches, or ↶ UNDO anytime';
+    btnReplay.textContent = 'GALLERY';
+    btnNext.textContent = 'FRESH PAPER ↺';
+    victoryOverlayEl.classList.remove('hidden');
+  },
 });
 
-window.addEventListener('resize', resize);
-resize();
+function loadPoster(level: ChromaPosterLevel): void {
+  outOfPressesModal = false;
+  rushCompleteModal = false;
+  if (!level.isRush) {
+    stopRushTimer();
+  }
+  activeLevel = level;
+  if (!level.isDaily && !level.isSandbox && !level.isRush) {
+    save = { ...save, currentLevel: level.levelNumber };
+    persistSave(save);
+  }
+
+  levelBadgeEl.textContent = level.isRush
+    ? '⚡ PRESS RUSH'
+    : level.isSandbox
+      ? 'FREE PRESS'
+      : level.isDaily
+        ? 'DAILY PRINT'
+        : `PRINT ${String(level.levelNumber).padStart(2, '0')}`;
+  levelSubtitleEl.textContent = level.title;
+  statusPillEl.textContent = level.hintText;
+
+  engine.setShowGhostOverlay(false);
+  btnPeekTarget.classList.remove('peeking');
+  peekLabelEl.textContent = 'TARGET · PEEK';
+
+  victoryOverlayEl.classList.add('hidden');
+  closeSheet();
+  updateNavState();
+  engine.loadLevel(level);
+  if (!level.isSandbox) {
+    renderTargetThumbnail(targetThumbEl, level);
+  }
+}
+
+function openSheet(title: string): void {
+  sheetTitleEl.textContent = title;
+  sheetOverlayEl.classList.remove('hidden');
+}
+
+function closeSheet(): void {
+  sheetOverlayEl.classList.add('hidden');
+}
+
+function openGalleryMap(): void {
+  playUiTap();
+  triggerUiTap();
+  openSheet(`Print Gallery · ★ ${getTotalStars(save)}`);
+
+  const count = Math.max(TOTAL_HANDCRAFTED_POSTERS, save.highestUnlocked + 2);
+  const chapterNames = [
+    'CMY BASICS',
+    'STENCIL STUDIO',
+    'MASTER PRESS',
+    'BAUHAUS LAB',
+    'KYOTO EDITION',
+    'OFFSET ARCHIVE',
+    'HALFTONE FOLIO',
+    'MONOGRAPH SERIES',
+  ];
+  const chapterCss = ['ch-1', 'ch-2', 'ch-3', 'ch-4'];
+  const totalChapters = Math.ceil(count / 10);
+
+  sheetBodyEl.innerHTML = '';
+
+  for (let c = 0; c < totalChapters; c++) {
+    const start = c * 10 + 1;
+    const end = Math.min(count, (c + 1) * 10);
+
+    const section = document.createElement('div');
+    section.className = 'chapter-section';
+
+    const header = document.createElement('div');
+    header.className = `chapter-header ${chapterCss[c % chapterCss.length]}`;
+    header.innerHTML = `<span>CH ${String(c + 1).padStart(2, '0')} · ${chapterNames[c % chapterNames.length]}</span><span>${String(start).padStart(2, '0')}–${String(end).padStart(2, '0')}</span>`;
+
+    const grid = document.createElement('div');
+    grid.className = 'level-grid';
+
+    for (let n = start; n <= end; n++) {
+      const unlocked = n <= save.highestUnlocked;
+      const rec = save.records[n];
+      const isCurrent =
+        !activeLevel.isDaily && !activeLevel.isSandbox && !activeLevel.isRush && activeLevel.levelNumber === n;
+
+      const tile = document.createElement('button');
+      tile.className = `level-tile${isCurrent ? ' current' : ''}${unlocked ? '' : ' locked'}`;
+      tile.disabled = !unlocked;
+
+      const num = document.createElement('span');
+      num.className = 'level-tile-num';
+      num.textContent = unlocked ? String(n).padStart(2, '0') : '🔒';
+
+      const stars = document.createElement('span');
+      stars.className = 'level-tile-stars';
+      stars.textContent = rec ? '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars) : unlocked ? '☆☆☆' : '';
+
+      const meta = document.createElement('span');
+      meta.className = 'level-tile-meta';
+      meta.textContent = rec
+        ? `${rec.bestPresses} press${rec.bestPresses === 1 ? '' : 'es'}`
+        : unlocked
+          ? 'PRINT'
+          : 'LOCKED';
+
+      tile.append(num, stars, meta);
+      if (unlocked) {
+        tile.addEventListener('click', () => {
+          playUiTap();
+          triggerUiTap();
+          loadPoster(getChromaPosterLevel(n, save.themeId));
+        });
+      }
+      grid.appendChild(tile);
+    }
+
+    section.append(header, grid);
+    sheetBodyEl.appendChild(section);
+  }
+}
+
+function openInkPalettePicker(): void {
+  playUiTap();
+  triggerUiTap();
+  openSheet('Risograph Ink Sets');
+
+  const list = document.createElement('div');
+  list.className = 'theme-list';
+
+  const options = [
+    { id: 'auto', name: 'Auto (Print Cycle)', swatches: ['#00a6e6', '#ff2e85', '#ffd200', '#00b86b'] },
+    ...RISO_PALETTES.map((p) => ({
+      id: p.id,
+      name: p.name,
+      swatches: [p.mixes[1], p.mixes[2], p.mixes[4], p.mixes[5]],
+    })),
+  ];
+
+  options.forEach((opt) => {
+    const row = document.createElement('button');
+    row.className = `theme-row${save.themeId === opt.id ? ' selected' : ''}`;
+
+    const name = document.createElement('span');
+    name.textContent = opt.name;
+
+    const wrap = document.createElement('span');
+    wrap.className = 'theme-swatches';
+    opt.swatches.forEach((hex) => {
+      const sw = document.createElement('span');
+      sw.className = 'theme-swatch';
+      sw.style.background = hex;
+      wrap.appendChild(sw);
+    });
+
+    row.append(name, wrap);
+    row.addEventListener('click', () => {
+      playUiTap();
+      triggerUiTap();
+      save = { ...save, themeId: opt.id };
+      persistSave(save);
+      const nextPal = getRisoPaletteForLevel(activeLevel.levelNumber || 1, opt.id);
+      activeLevel = { ...activeLevel, palette: nextPal };
+      engine.applyPalette(nextPal);
+      if (!activeLevel.isSandbox) renderTargetThumbnail(targetThumbEl, activeLevel);
+      const st = engine.getCurrentState();
+      renderStampTray(st.selectedToolIndex, st.rotation);
+      openInkPalettePicker();
+    });
+    list.appendChild(row);
+  });
+
+  sheetBodyEl.innerHTML = '';
+  sheetBodyEl.appendChild(list);
+}
+
+// Event bindings
+btnLevelHeader.addEventListener('click', openGalleryMap);
+btnLevels.addEventListener('click', openGalleryMap);
+btnThemes.addEventListener('click', openInkPalettePicker);
+
+btnUndo.addEventListener('click', () => engine.undo());
+
+btnReset.addEventListener('click', () => {
+  unlockAudio();
+  playUiTap();
+  triggerUiTap();
+  loadPoster(activeLevel);
+});
+
+btnRotate.addEventListener('click', () => engine.rotateSelected());
+
+btnPeekTarget.addEventListener('click', () => {
+  unlockAudio();
+  playUiTap();
+  triggerUiTap();
+  const next = !engine.isGhostOverlayActive();
+  engine.setShowGhostOverlay(next);
+  btnPeekTarget.classList.toggle('peeking', next);
+  peekLabelEl.textContent = next ? 'PEEKING ON' : 'TARGET · PEEK';
+});
+
+btnHint.addEventListener('click', async () => {
+  unlockAudio();
+  triggerUiTap();
+  if (!canAccessOnlineFeature()) {
+    statusPillEl.textContent = 'Connect to internet to unlock Studio Hints';
+    return;
+  }
+  const granted = await showRewarded();
+  if (granted) {
+    engine.triggerHint();
+    statusPillEl.textContent = 'Hint active — stamp inside the pulsing gold frame!';
+  } else {
+    statusPillEl.textContent = 'Hint ad unavailable right now — try again in a moment';
+  }
+});
+
+btnRush.addEventListener('click', () => {
+  unlockAudio();
+  playUiTap();
+  triggerUiTap();
+  if (!canAccessOnlineFeature()) {
+    statusPillEl.textContent = '⚡ Press Rush requires an internet connection';
+    return;
+  }
+  startPressRush();
+});
+
+btnRushSkip.addEventListener('click', () => {
+  if (!rushActive) return;
+  unlockAudio();
+  playUiTap();
+  triggerUiTap();
+  rushCombo = 1;
+  rushTimeLeft = Math.max(0.5, rushTimeLeft - 3);
+  updateRushHud();
+  rushStageIndex += 1;
+  loadPoster(getPressRushPoster(rushStageIndex, save.themeId));
+  statusPillEl.textContent = 'Skipped (−3s) · Fresh Rush print!';
+});
+
+btnDaily.addEventListener('click', () => {
+  unlockAudio();
+  playUiTap();
+  triggerUiTap();
+  if (!canAccessOnlineFeature()) {
+    statusPillEl.textContent = '☀ Daily Print requires an internet connection';
+    return;
+  }
+  loadPoster(getDailyPosterLevel(getTodayKey(), save.themeId));
+});
+
+btnSandbox.addEventListener('click', () => {
+  unlockAudio();
+  playUiTap();
+  triggerUiTap();
+  sandboxMirrorIdx = 0;
+  btnSbMirror.textContent = 'MIRROR: OFF';
+  loadPoster(getFreePressSandbox(save.themeId));
+});
+
+btnSbMirror.addEventListener('click', () => {
+  const modes: MirrorMode[] = ['none', 'vertical', 'horizontal'];
+  const labels = ['MIRROR: OFF', 'MIRROR: ∥ V', 'MIRROR: ═ H'];
+  sandboxMirrorIdx = (sandboxMirrorIdx + 1) % modes.length;
+  btnSbMirror.textContent = labels[sandboxMirrorIdx];
+  engine.setSandboxMirror(modes[sandboxMirrorIdx]);
+});
+
+btnSbShape.addEventListener('click', () => {
+  const st = engine.getCurrentState();
+  sandboxShapeIdx = (sandboxShapeIdx + 1) % SANDBOX_SHAPES.length;
+  const nextShape = SANDBOX_SHAPES[sandboxShapeIdx];
+  engine.setSandboxToolShape(st.selectedToolIndex, nextShape);
+  activeLevel.tools[st.selectedToolIndex] = {
+    ...activeLevel.tools[st.selectedToolIndex],
+    shape: nextShape,
+  };
+  playUiTap();
+  triggerUiTap();
+  renderStampTray(st.selectedToolIndex, st.rotation);
+});
+
+btnSbClear.addEventListener('click', () => engine.clearSandboxSheet());
+
+btnMusic.addEventListener('click', () => {
+  unlockAudio();
+  const next = !isMusicEnabled();
+  setMusicEnabled(next);
+  btnMusic.classList.toggle('muted', !next);
+  playUiTap();
+  triggerUiTap();
+});
+
+btnSound.addEventListener('click', () => {
+  unlockAudio();
+  const next = !isSoundEnabled();
+  setSoundEnabled(next);
+  void setAdsMuted(!next);
+  btnSound.classList.toggle('muted', !next);
+  triggerUiTap();
+  if (next) playUiTap();
+});
+
+btnHaptics.addEventListener('click', () => {
+  unlockAudio();
+  const next = !isHapticsEnabled();
+  setHapticsEnabled(next);
+  btnHaptics.classList.toggle('muted', !next);
+  playUiTap();
+  if (next) triggerUiTap();
+});
+
+btnReplay.addEventListener('click', () => {
+  unlockAudio();
+  playUiTap();
+  triggerUiTap();
+  if (outOfPressesModal || rushCompleteModal) {
+    victoryOverlayEl.classList.add('hidden');
+    openGalleryMap();
+    return;
+  }
+  loadPoster(activeLevel);
+});
+
+btnNext.addEventListener('click', () => {
+  unlockAudio();
+  playUiTap();
+  triggerUiTap();
+  if (rushCompleteModal) {
+    startPressRush();
+    return;
+  }
+  if (outOfPressesModal) {
+    loadPoster(activeLevel);
+    return;
+  }
+  const nextNum = activeLevel.isDaily ? save.highestUnlocked : activeLevel.levelNumber + 1;
+  loadPoster(getChromaPosterLevel(nextNum, save.themeId));
+});
+
+btnSheetClose.addEventListener('click', () => {
+  playUiTap();
+  closeSheet();
+});
+
+sheetOverlayEl.addEventListener('click', (e) => {
+  if (e.target === sheetOverlayEl) {
+    playUiTap();
+    closeSheet();
+  }
+});
+
+// Boot studio music on first touch/click
+const bootMusicOnce = () => {
+  unlockAudio();
+  startStudioMusic();
+  window.removeEventListener('pointerdown', bootMusicOnce);
+  window.removeEventListener('touchstart', bootMusicOnce);
+};
+window.addEventListener('pointerdown', bootMusicOnce, { passive: true });
+window.addEventListener('touchstart', bootMusicOnce, { passive: true });
+
+// Boot into active poster!
+loadPoster(activeLevel);

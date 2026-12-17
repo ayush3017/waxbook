@@ -2,11 +2,125 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <title>Chroma Press</title>
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#e7dfd0" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Chroma Press · Risograph Print Studio</title>
   </head>
   <body>
-    <canvas id="game"></canvas>
+    <div id="app">
+      <canvas id="game"></canvas>
+
+      <header class="studio-top">
+        <button class="proof-badge-btn" id="btn-level-header" title="Open Poster Gallery">
+          <span class="cmy-dots" aria-hidden="true">
+            <i class="dot-c"></i><i class="dot-m"></i><i class="dot-y"></i>
+          </span>
+          <span class="proof-meta">
+            <span class="proof-num" id="level-badge">PRINT 01</span>
+            <span class="proof-title" id="level-subtitle">First Overprint</span>
+          </span>
+        </button>
+
+        <div class="studio-actions">
+          <button class="key-btn key-undo" id="btn-undo" title="Undo Press" aria-label="Undo Press">↶</button>
+          <button class="key-btn key-reset" id="btn-reset" title="Fresh Paper" aria-label="Fresh Paper">↺</button>
+          <button class="key-btn key-hint" id="btn-hint" title="Exact Stamp Hint" aria-label="Hint">◎</button>
+          <button class="key-btn" id="btn-themes" title="Ink Palettes" aria-label="Ink Palettes">◐</button>
+          <button class="key-btn" id="btn-music" title="Studio Music" aria-label="Toggle Music">♫</button>
+          <button class="key-btn" id="btn-sound" title="Sound Effects" aria-label="Toggle Sound">♪</button>
+          <button class="key-btn" id="btn-haptics" title="Haptics" aria-label="Toggle Haptics">≋</button>
+        </div>
+      </header>
+
+      <section class="target-strip" id="target-strip">
+        <button class="target-card" id="btn-peek-target" title="Tap to toggle target overlay on paper">
+          <canvas id="target-thumb" width="72" height="72"></canvas>
+          <span class="target-tag" id="peek-label">TARGET · PEEK</span>
+        </button>
+
+        <div class="telemetry-card">
+          <div class="telemetry-top">
+            <span class="match-label" id="match-label">MATCH 0%</span>
+            <span class="presses-chip" id="presses-chip">PRESSES: 4</span>
+          </div>
+          <div class="match-bar-track">
+            <div class="match-bar-fill" id="match-bar-fill" style="width: 0%"></div>
+          </div>
+          <div class="studio-tip" id="status-pill">Press Cyan &amp; Yellow overlapping — Cyan + Yellow = Riso Green!</div>
+        </div>
+      </section>
+
+      <footer class="studio-bottom">
+        <div class="rush-bar hidden" id="rush-bar">
+          <div class="rush-chip timer" id="rush-timer">⏱ 60s</div>
+          <div class="rush-chip score" id="rush-score">SCORE 0</div>
+          <div class="rush-chip combo" id="rush-combo">x1</div>
+          <button class="rush-skip-btn" id="btn-rush-skip">SKIP ⏭</button>
+        </div>
+
+        <div class="sandbox-bar hidden" id="sandbox-bar">
+          <button class="sb-btn" id="btn-sb-mirror">MIRROR: OFF</button>
+          <button class="sb-btn" id="btn-sb-shape">SHAPE: CYCLE</button>
+          <button class="sb-btn sb-clear" id="btn-sb-clear">CLEAR PAPER</button>
+        </div>
+
+        <div class="stamp-deck">
+          <div class="stamp-tray" id="stamp-tray"></div>
+          <button class="rotate-lever" id="btn-rotate" title="Rotate Stamp 90°">
+            <span class="rot-icon">↻</span>
+            <span class="rot-deg" id="rot-deg">0°</span>
+          </button>
+        </div>
+
+        <nav class="studio-nav">
+          <button class="nav-btn nav-posters active" id="btn-levels">
+            <span>▣</span><span>POSTERS</span>
+          </button>
+          <button class="nav-btn nav-rush" id="btn-rush">
+            <span>⚡</span><span>RUSH</span>
+          </button>
+          <button class="nav-btn nav-daily" id="btn-daily">
+            <span>☀</span><span id="daily-btn-label">DAILY</span>
+          </button>
+          <button class="nav-btn nav-sandbox" id="btn-sandbox">
+            <span>✦</span><span>STUDIO</span>
+          </button>
+        </nav>
+      </footer>
+
+      <div class="modal-overlay hidden" id="victory-overlay">
+        <div class="modal-card victory-card">
+          <div class="modal-ribbon"></div>
+          <div class="victory-kicker" id="victory-kicker">EDITION APPROVED</div>
+          <div class="victory-stars" id="victory-stars">
+            <span class="star" data-star="1">★</span>
+            <span class="star" data-star="2">★</span>
+            <span class="star" data-star="3">★</span>
+          </div>
+          <h2 class="victory-title" id="victory-title">First Overprint</h2>
+          <p class="victory-stats" id="victory-stats">2 Presses (Par 2)</p>
+          <div class="victory-actions">
+            <button class="btn-secondary" id="btn-replay">REPRINT</button>
+            <button class="btn-primary" id="btn-next">NEXT PRINT →</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-overlay hidden" id="sheet-overlay">
+        <div class="modal-card sheet-card">
+          <div class="modal-ribbon"></div>
+          <div class="sheet-header">
+            <h3 class="sheet-title" id="sheet-title">Print Gallery</h3>
+            <button class="sheet-close" id="btn-sheet-close" aria-label="Close">✕</button>
+          </div>
+          <div class="sheet-body" id="sheet-body"></div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

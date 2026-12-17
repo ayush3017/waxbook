@@ -43,6 +43,7 @@ const PROD_IDS = {
 } as const;
 
 let initialized = false;
+let onlineListenerBound = false;
 let nonPersonalizedAds = false;
 let interstitialReady = false;
 let interstitialLoading = false;
@@ -52,6 +53,18 @@ let bannerVisible = false;
 
 let levelsSinceLastInterstitial = 0;
 let lastInterstitialShownAt = 0;
+
+export function isOnline(): boolean {
+  return typeof navigator === 'undefined' ? true : navigator.onLine;
+}
+
+/**
+ * Core Campaign Posters & Free Press work offline; Extras (Hints, Daily Print,
+ * Press Rush) require an internet connection unless Ad-Free is unlocked.
+ */
+export function canAccessOnlineFeature(): boolean {
+  return isAdsRemoved() || isOnline();
+}
 
 function getAdIds() {
   const table = USE_TEST_ADS ? TEST_IDS : PROD_IDS;
@@ -184,7 +197,19 @@ export async function preloadRewarded(): Promise<void> {
 }
 
 export async function initAds(): Promise<void> {
-  if (!Capacitor.isNativePlatform() || initialized) return;
+  if (!Capacitor.isNativePlatform()) return;
+  if (!onlineListenerBound && typeof window !== 'undefined') {
+    onlineListenerBound = true;
+    window.addEventListener('online', () => {
+      if (!initialized) {
+        void initAds();
+      } else {
+        if (!isAdsRemoved()) void preloadInterstitial();
+        void preloadRewarded();
+      }
+    });
+  }
+  if (initialized || !isOnline()) return;
   try {
     await AdMob.initialize({
       initializeForTesting: USE_TEST_ADS,
@@ -252,7 +277,15 @@ export async function maybeShowInterstitialAfterLevel(levelNumber: number): Prom
 }
 
 export async function showRewarded(): Promise<boolean> {
-  if (!Capacitor.isNativePlatform() || !initialized) return true;
+  if (isAdsRemoved()) return true;
+  if (!isOnline()) return false;
+  if (!Capacitor.isNativePlatform()) return true;
+
+  if (!initialized) {
+    await initAds();
+  }
+  if (!initialized) return false;
+
   try {
     if (!rewardedReady) await preloadRewarded();
     if (!rewardedReady) return false;

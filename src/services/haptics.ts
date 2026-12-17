@@ -1,42 +1,106 @@
 import { Capacitor } from '@capacitor/core';
 import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
+import { isSoundEnabled } from './audio';
 
 const isNative = Capacitor.isNativePlatform();
+let hapticsEnabled = true;
 
-function webVibrate(pattern: number | number[]) {
+function canVibrate(): boolean {
+  return hapticsEnabled && isSoundEnabled();
+}
+
+export function isHapticsEnabled(): boolean {
+  return hapticsEnabled;
+}
+
+export function setHapticsEnabled(next: boolean): void {
+  hapticsEnabled = next;
+}
+
+function webVibrate(pattern: number | number[]): void {
   if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-    navigator.vibrate(pattern);
+    try {
+      navigator.vibrate(pattern);
+    } catch {
+      // Ignore browser blocks
+    }
   }
 }
 
 export async function triggerStampPress(): Promise<void> {
+  if (!canVibrate()) return;
   if (isNative) {
-    await Haptics.impact({ style: ImpactStyle.Heavy });
+    try {
+      await Haptics.impact({ style: ImpactStyle.Heavy });
+    } catch {
+      // Ignore
+    }
     return;
   }
-  webVibrate(24);
+  webVibrate([18, 12, 26]);
 }
 
 export async function triggerBlockRotate(): Promise<void> {
+  if (!canVibrate()) return;
   if (isNative) {
-    await Haptics.selectionChanged();
-    return;
-  }
-  webVibrate(8);
-}
-
-export async function triggerPeel(): Promise<void> {
-  if (isNative) {
-    await Haptics.impact({ style: ImpactStyle.Light });
+    try {
+      await Haptics.impact({ style: ImpactStyle.Medium });
+    } catch {
+      // Ignore
+    }
     return;
   }
   webVibrate(10);
 }
 
-export async function triggerSuccess(): Promise<void> {
+export async function triggerGridSnap(): Promise<void> {
+  if (!canVibrate()) return;
   if (isNative) {
-    await Haptics.notification({ type: NotificationType.Success });
+    try {
+      await Haptics.selectionChanged();
+    } catch {
+      // Ignore
+    }
     return;
   }
-  webVibrate([15, 35, 25]);
+  webVibrate(5);
+}
+
+export async function triggerPeel(): Promise<void> {
+  if (!canVibrate()) return;
+  if (isNative) {
+    try {
+      await Haptics.impact({ style: ImpactStyle.Light });
+    } catch {
+      // Ignore
+    }
+    return;
+  }
+  webVibrate(12);
+}
+
+export async function triggerUiTap(): Promise<void> {
+  if (!canVibrate()) return;
+  if (isNative) {
+    try {
+      await Haptics.impact({ style: ImpactStyle.Light });
+    } catch {
+      // Ignore
+    }
+    return;
+  }
+  webVibrate(7);
+}
+
+export async function triggerSuccess(): Promise<void> {
+  if (!canVibrate()) return;
+  if (isNative) {
+    try {
+      await Haptics.notification({ type: NotificationType.Success });
+    } catch {
+      // Ignore
+    }
+    return;
+  }
+  webVibrate([16, 30, 22, 30, 34]);
 }
