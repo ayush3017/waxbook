@@ -2,8 +2,18 @@ import { Capacitor } from '@capacitor/core';
 import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
 import { isSoundEnabled } from './audio';
 
+const HAPTICS_PREF_KEY = 'waxbook_haptics_v1';
+
+function loadHapticsPref(): boolean {
+  try {
+    return localStorage.getItem(HAPTICS_PREF_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
 const isNative = Capacitor.isNativePlatform();
-let hapticsEnabled = true;
+let hapticsEnabled = loadHapticsPref();
 
 function canVibrate(): boolean {
   return hapticsEnabled && isSoundEnabled();
@@ -15,6 +25,11 @@ export function isHapticsEnabled(): boolean {
 
 export function setHapticsEnabled(next: boolean): void {
   hapticsEnabled = next;
+  try {
+    localStorage.setItem(HAPTICS_PREF_KEY, next ? '1' : '0');
+  } catch {
+    // ignore
+  }
 }
 
 function webVibrate(pattern: number | number[]): void {

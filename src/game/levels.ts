@@ -418,7 +418,7 @@ export function getChromaPosterLevel(levelNumber: number, preferredThemeId = 'au
       return buildConstructedPoster({
         levelNumber: 1,
         title: 'First Overprint',
-        hintText: 'Press Cyan & Yellow overlapping — Cyan + Yellow = Riso Green!',
+        hintText: 'Press Cyan & Yellow overlapping — Cyan + Yellow = Crayon Green!',
         gridSize: 4,
         palette,
         tools: [t('c2', 'block2', INK_C, 'CYAN 2×2'), t('y2', 'block2', INK_Y, 'YELLOW 2×2')],

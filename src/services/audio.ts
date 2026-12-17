@@ -1,8 +1,18 @@
 // Tactile Risograph Printshop procedural audio: woodblock clicks, hydraulic stamp thuds, paper rustle & studio chimes
 
+const SOUND_PREF_KEY = 'waxbook_sound_v1';
+
+function loadSoundPref(): boolean {
+  try {
+    return localStorage.getItem(SOUND_PREF_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
 let ctx: AudioContext | null = null;
 let noiseBuffer: AudioBuffer | null = null;
-let soundEnabled = true;
+let soundEnabled = loadSoundPref();
 
 function ensureContext(): AudioContext | null {
   if (!soundEnabled || typeof window === 'undefined') return null;
@@ -48,6 +58,11 @@ export function isSoundEnabled(): boolean {
 
 export function setSoundEnabled(next: boolean): void {
   soundEnabled = next;
+  try {
+    localStorage.setItem(SOUND_PREF_KEY, next ? '1' : '0');
+  } catch {
+    // ignore
+  }
 }
 
 /**

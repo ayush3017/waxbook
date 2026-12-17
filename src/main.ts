@@ -110,14 +110,16 @@ let rushMaxCombo = 1;
 let rushClearedCount = 0;
 let rushStageIndex = 0;
 let rushTimerId: number | null = null;
+let rushLastTickMs = 0;
 let lastWholeSec = 60;
+let starTimerIds: number[] = [];
 
 // Sandbox shape cycling
 const SANDBOX_SHAPES: StampShapeId[] = ['block2', 'bar3', 'L4', 'T4', 'plus', 'diag3', 'frame', 'single'];
 let sandboxMirrorIdx = 0;
 let sandboxShapeIdx = 0;
 
-void initAds();
+void initAds().then(() => setAdsMuted(!isSoundEnabled()));
 
 function renderInkPips(maxPresses: number, pressesLeft: number): void {
   inkPipsEl.innerHTML = '';
@@ -202,11 +204,30 @@ function drawStampMiniCanvas(
   }
 }
 
-function renderStampTray(selectedIdx: number, rot: 0 | 1 | 2 | 3): void {
+function getFtueDomTargets(presses: number, selectedIdx: number, rot: 0 | 1 | 2 | 3): { pulseToolIdx: number | null; pulseRotate: boolean } {
+  if (activeLevel.isDaily || activeLevel.isSandbox || activeLevel.isRush) {
+    return { pulseToolIdx: null, pulseRotate: false };
+  }
+  if ((activeLevel.levelNumber !== 1 && activeLevel.levelNumber !== 2) || presses >= activeLevel.solution.length) {
+    return { pulseToolIdx: null, pulseRotate: false };
+  }
+  const step = activeLevel.solution[presses];
+  if (!step) return { pulseToolIdx: null, pulseRotate: false };
+  if (selectedIdx !== step.toolIndex) {
+    return { pulseToolIdx: step.toolIndex, pulseRotate: false };
+  }
+  if (activeLevel.levelNumber === 2 && presses === 1 && rot % 2 !== step.rot % 2) {
+    return { pulseToolIdx: null, pulseRotate: true };
+  }
+  return { pulseToolIdx: null, pulseRotate: false };
+}
+
+function renderStampTray(selectedIdx: number, rot: 0 | 1 | 2 | 3, presses = 0): void {
+  const { pulseToolIdx, pulseRotate } = getFtueDomTargets(presses, selectedIdx, rot);
   stampTrayEl.innerHTML = '';
   activeLevel.tools.forEach((tool, idx) => {
     const btn = document.createElement('button');
-    btn.className = `stamp-card${idx === selectedIdx ? ' selected' : ''}`;
+    btn.className = `stamp-card${idx === selectedIdx ? ' selected' : ''}${idx === pulseToolIdx ? ' ftue-pulse' : ''}`;
     btn.title = idx === selectedIdx ? 'Tap again to rotate 90°' : `Select ${tool.label}`;
 
     const mini = document.createElement('canvas');
@@ -224,6 +245,7 @@ function renderStampTray(selectedIdx: number, rot: 0 | 1 | 2 | 3): void {
     stampTrayEl.appendChild(btn);
   });
   rotDegEl.textContent = `${rot * 90}°`;
+  btnRotate.classList.toggle('ftue-pulse', pulseRotate);
 }
 
 function updateRushHud(): void {
@@ -233,6 +255,10 @@ function updateRushHud(): void {
   rushScoreEl.textContent = `${rushScore.toLocaleString()} PTS`;
   rushComboEl.textContent = rushCombo >= 4 ? `x${rushCombo} 🔥` : `x${rushCombo}`;
   rushComboEl.classList.toggle('fever', rushCombo >= 3);
+}
+
+function isRushTimerPaused(): boolean {
+  return document.hidden || !sheetOverlayEl.classList.contains('hidden');
 }
 
 function stopRushTimer(): void {
@@ -245,6 +271,7 @@ function stopRushTimer(): void {
 
 function finishPressRush(): void {
   stopRushTimer();
+  engine.freezeBoard();
   rushCompleteModal = true;
   outOfPressesModal = false;
   save = recordRushScore(save, rushScore);
@@ -274,9 +301,17 @@ function startPressRush(): void {
 
   loadPoster(getPressRushPoster(0, save.themeId));
 
+  rushLastTickMs = performance.now();
   rushTimerId = window.setInterval(() => {
     if (!rushActive) return;
-    rushTimeLeft -= 0.1;
+    const now = performance.now();
+    if (isRushTimerPaused()) {
+      rushLastTickMs = now;
+      return;
+    }
+    const dtSec = Math.min(0.5, Math.max(0, (now - rushLastTickMs) / 1000));
+    rushLastTickMs = now;
+    rushTimeLeft -= dtSec;
     const whole = Math.max(0, Math.ceil(rushTimeLeft));
     if (whole !== lastWholeSec) {
       lastWholeSec = whole;
@@ -291,16 +326,31 @@ function startPressRush(): void {
   }, 100);
 }
 
+document.addEventListener('visibilitychange', () => {
+  if (rushActive) {
+    rushLastTickMs = performance.now();
+  }
+});
+
+function clearStarTimers(): void {
+  for (const id of starTimerIds) {
+    window.clearTimeout(id);
+  }
+  starTimerIds = [];
+}
+
 function animateStars(count: number, visible = true): void {
+  clearStarTimers();
   victoryStarsEl.classList.toggle('hidden', !visible);
   if (!visible) return;
   const els = Array.from(victoryStarsEl.querySelectorAll<HTMLElement>('.star'));
   els.forEach((el) => el.classList.remove('earned'));
   for (let i = 0; i < count; i++) {
-    window.setTimeout(() => {
+    const id = window.setTimeout(() => {
       els[i]?.classList.add('earned');
       playStarChime(i);
     }, 160 + i * 160);
+    starTimerIds.push(id);
   }
 }
 
@@ -323,7 +373,7 @@ function updateNavState(): void {
 }
 
 const engine = new ChromaPressEngine(canvas, {
-  onStateChanged({ pressesLeft, matchPct, canUndo, selectedToolIndex, rotation }) {
+  onStateChanged({ presses, pressesLeft, matchPct, canUndo, selectedToolIndex, rotation }) {
     btnUndo.disabled = !canUndo;
     if (!activeLevel.isSandbox) {
       matchLabelEl.textContent = `${matchPct}%`;
@@ -332,13 +382,13 @@ const engine = new ChromaPressEngine(canvas, {
       pressesChipEl.classList.toggle('low', pressesLeft <= 1);
       renderInkPips(activeLevel.maxPresses, pressesLeft);
     }
-    renderStampTray(selectedToolIndex, rotation);
+    renderStampTray(selectedToolIndex, rotation, presses);
   },
   onPosterCleared(presses) {
-    outOfPressesModal = false;
-    rushCompleteModal = false;
-
-    if (activeLevel.isRush && rushActive) {
+    if (activeLevel.isRush) {
+      if (!rushActive) return;
+      outOfPressesModal = false;
+      rushCompleteModal = false;
       rushClearedCount += 1;
       const parBonus = presses <= activeLevel.parPresses ? 1 : 0;
       const pts = (250 + parBonus * 150) * rushCombo;
@@ -353,6 +403,9 @@ const engine = new ChromaPressEngine(canvas, {
       statusPillEl.textContent = `⚡ +${pts} PTS · +${timeAdd}s · x${rushCombo} COMBO!`;
       return;
     }
+
+    outOfPressesModal = false;
+    rushCompleteModal = false;
 
     const stars = computeStars(presses, activeLevel.parPresses);
     if (activeLevel.isDaily && activeLevel.dailyDateKey) {
@@ -373,7 +426,8 @@ const engine = new ChromaPressEngine(canvas, {
     updateNavState();
   },
   onOutOfPresses() {
-    if (activeLevel.isRush && rushActive) {
+    if (activeLevel.isRush) {
+      if (!rushActive) return;
       rushCombo = 1;
       rushTimeLeft = Math.max(0.5, rushTimeLeft - 2);
       updateRushHud();
@@ -395,6 +449,7 @@ const engine = new ChromaPressEngine(canvas, {
 });
 
 function loadPoster(level: ChromaPosterLevel, turnPage = true): void {
+  clearStarTimers();
   outOfPressesModal = false;
   rushCompleteModal = false;
   if (!level.isRush) {
@@ -436,6 +491,12 @@ function openSheet(title: string): void {
 
 function closeSheet(): void {
   sheetOverlayEl.classList.add('hidden');
+  if (rushActive) {
+    rushLastTickMs = performance.now();
+  }
+  if (outOfPressesModal || rushCompleteModal) {
+    victoryOverlayEl.classList.remove('hidden');
+  }
 }
 
 function openGalleryMap(): void {
@@ -738,6 +799,7 @@ btnReplay.addEventListener('click', () => {
   playUiTap();
   triggerUiTap();
   if (outOfPressesModal || rushCompleteModal) {
+    clearStarTimers();
     victoryOverlayEl.classList.add('hidden');
     openGalleryMap();
     return;
@@ -773,10 +835,12 @@ sheetOverlayEl.addEventListener('click', (e) => {
   }
 });
 
-// Boot studio music on first touch/click
+// Boot studio music on first touch/click (respecting persisted mute preference)
 const bootMusicOnce = () => {
   unlockAudio();
-  startStudioMusic();
+  if (isMusicEnabled()) {
+    startStudioMusic();
+  }
   window.removeEventListener('pointerdown', bootMusicOnce);
   window.removeEventListener('touchstart', bootMusicOnce);
 };

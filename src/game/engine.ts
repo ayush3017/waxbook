@@ -126,6 +126,10 @@ export class ChromaPressEngine {
   private rafId = 0;
   private lastTime = 0;
   private elapsedTime = 0;
+  private ftueStartTime = 0;
+  private levelGeneration = 0;
+  private clearTimeoutId: number | null = null;
+  private outOfPressesTimeoutId: number | null = null;
 
   constructor(canvas: HTMLCanvasElement, callbacks: PressEngineCallbacks) {
     this.canvas = canvas;
@@ -168,6 +172,14 @@ export class ChromaPressEngine {
   }
 
   public destroy(): void {
+    if (this.clearTimeoutId !== null) {
+      window.clearTimeout(this.clearTimeoutId);
+      this.clearTimeoutId = null;
+    }
+    if (this.outOfPressesTimeoutId !== null) {
+      window.clearTimeout(this.outOfPressesTimeoutId);
+      this.outOfPressesTimeoutId = null;
+    }
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
@@ -245,7 +257,33 @@ export class ChromaPressEngine {
     document.documentElement.style.setProperty('--ink-g', palette.mixes[5]);
   }
 
+  public freezeBoard(): void {
+    this.levelGeneration += 1;
+    if (this.clearTimeoutId !== null) {
+      window.clearTimeout(this.clearTimeoutId);
+      this.clearTimeoutId = null;
+    }
+    if (this.outOfPressesTimeoutId !== null) {
+      window.clearTimeout(this.outOfPressesTimeoutId);
+      this.outOfPressesTimeoutId = null;
+    }
+    this.cleared = true;
+    this.isPointerDown = false;
+    this.activeTouchId = null;
+    this.hoverCell = null;
+  }
+
   public loadLevel(level: ChromaPosterLevel, animatePageTurn = false): void {
+    this.levelGeneration += 1;
+    if (this.clearTimeoutId !== null) {
+      window.clearTimeout(this.clearTimeoutId);
+      this.clearTimeoutId = null;
+    }
+    if (this.outOfPressesTimeoutId !== null) {
+      window.clearTimeout(this.outOfPressesTimeoutId);
+      this.outOfPressesTimeoutId = null;
+    }
+    this.ftueStartTime = this.elapsedTime;
     const shouldTurn = animatePageTurn && Boolean(this.level);
     if (shouldTurn) {
       this.prevPageCanvas = this.snapshotCurrentPage();
@@ -572,8 +610,15 @@ export class ChromaPressEngine {
     // Check poster match!
     if (!this.level.isSandbox && gridsMatch(this.grid, this.level.target)) {
       this.cleared = true;
+      const gen = this.levelGeneration;
+      const capturedPresses = Math.max(1, this.presses);
       const delay = this.level.isRush ? 140 : 280;
-      window.setTimeout(() => {
+      if (this.clearTimeoutId !== null) {
+        window.clearTimeout(this.clearTimeoutId);
+      }
+      this.clearTimeoutId = window.setTimeout(() => {
+        this.clearTimeoutId = null;
+        if (gen !== this.levelGeneration) return;
         playPosterComplete();
         triggerSuccess();
         this.triggerShake(8.2, 0.25);
@@ -583,7 +628,7 @@ export class ChromaPressEngine {
         this.spawnInkDrops(cx, cy, 24, this.level.palette.mixes[2], 'confetti');
         this.spawnInkDrops(cx, cy, 24, this.level.palette.mixes[4], 'confetti');
         this.spawnTag(cx, cy, 'PROOF PERFECT ★', this.level.palette.inkBlack);
-        this.callbacks.onPosterCleared(this.presses);
+        this.callbacks.onPosterCleared(capturedPresses);
       }, delay);
       return;
     }
@@ -591,7 +636,13 @@ export class ChromaPressEngine {
     // Check out of presses
     if (!this.level.isSandbox && this.presses >= this.level.maxPresses && !this.outOfPressesTriggered) {
       this.outOfPressesTriggered = true;
-      window.setTimeout(() => {
+      const gen = this.levelGeneration;
+      if (this.outOfPressesTimeoutId !== null) {
+        window.clearTimeout(this.outOfPressesTimeoutId);
+      }
+      this.outOfPressesTimeoutId = window.setTimeout(() => {
+        this.outOfPressesTimeoutId = null;
+        if (gen !== this.levelGeneration) return;
         if (!this.cleared && this.presses >= this.level.maxPresses) {
           this.callbacks.onOutOfPresses();
         }
@@ -820,6 +871,7 @@ export class ChromaPressEngine {
     this.drawMirrorFold(ctx);
     this.drawGhostTargetChips(ctx);
     this.drawHintHighlight(ctx);
+    this.drawFtueGuide(ctx);
     this.drawHoverStampPreview(ctx);
     this.drawPageTurnOverlay(ctx);
     this.drawSpiralBinding(ctx);
@@ -1437,6 +1489,210 @@ export class ChromaPressEngine {
       ctx.fillText(tg.text, tg.x, tg.y);
       ctx.restore();
     }
+  }
+
+  private drawFtueGuide(ctx: CanvasRenderingContext2D): void {
+    if (!this.level || this.cleared || this.activeHint || this.pageTurnAnim > 0.05) return;
+    if (this.level.isDaily || this.level.isSandbox || this.level.isRush) return;
+    if (this.level.levelNumber !== 1 && this.level.levelNumber !== 2) return;
+    if (this.presses >= this.level.solution.length) return;
+
+    const step = this.level.solution[this.presses];
+    if (!step) return;
+    const tool = this.level.tools[step.toolIndex];
+    if (!tool) return;
+
+    const bob = Math.sin(this.elapsedTime * 4) * 2.5;
+    const sheetMidX = this.sheetX + this.sheetSize / 2;
+    const bottomNoteY = this.sheetY + this.sheetSize - 20 + bob * 0.5;
+
+    // If the player needs to pick the next stamp tool first, show a sticky note pointing down to the tray!
+    if (this.selectedToolIndex !== step.toolIndex) {
+      const label =
+        this.level.levelNumber === 1
+          ? `2. PICK ${tool.label.split(' ')[0]} BELOW ↓`
+          : `PICK ${tool.label.split(' ')[0]} BAR BELOW ↓`;
+      this.drawFtueStickyNote(ctx, sheetMidX, bottomNoteY, label);
+      return;
+    }
+
+    // On Page 02 Step 2, if Yellow bar is still horizontal, guide the player to tap Rotate!
+    if (this.level.levelNumber === 2 && this.presses === 1 && this.rotation % 2 !== step.rot % 2) {
+      this.drawFtueStickyNote(ctx, sheetMidX, bottomNoteY, 'TAP ↻ ROTATE BELOW ↓');
+      return;
+    }
+
+    // Highlight the exact target cells on the sketchbook grid + animated tapping finger!
+    const footprint = getStampFootprint(
+      tool,
+      step.col,
+      step.row,
+      step.rot,
+      this.level.gridSize,
+      this.level.mirror
+    );
+    const gx0 = this.sheetX + this.gridPad;
+    const gy0 = this.sheetY + this.gridPad + 5;
+    const p = this.level.palette;
+    const accent = this.getToolColor(tool.ink);
+    const pulse = 0.5 + 0.5 * Math.sin(this.elapsedTime * 5.2);
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+
+    ctx.save();
+    for (const f of footprint) {
+      const x = gx0 + f.col * this.cellSize + 3;
+      const y = gy0 + f.row * this.cellSize + 3;
+      const w = this.cellSize - 6;
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x + w);
+      maxY = Math.max(maxY, y + w);
+
+      ctx.globalAlpha = 0.16 + pulse * 0.12;
+      ctx.fillStyle = accent;
+      this.roundRect(ctx, x, y, w, w, 6);
+      ctx.fill();
+
+      ctx.globalAlpha = 0.9;
+      ctx.strokeStyle = p.inkBlack;
+      ctx.lineWidth = 2.6;
+      ctx.setLineDash([6, 4]);
+      ctx.lineDashOffset = -this.elapsedTime * 22;
+      this.roundRect(ctx, x, y, w, w, 6);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    if (!Number.isFinite(minX)) return;
+    const targetCx = (minX + maxX) / 2;
+    const targetCy = (minY + maxY) / 2;
+
+    // Sticky-note callout cleanly above the highlighted block
+    let noteText = '1. TAP HERE TO STAMP';
+    if (this.level.levelNumber === 1 && this.presses === 1) {
+      noteText = 'TAP TO MIX GREEN!';
+    } else if (this.level.levelNumber === 2 && this.presses === 0) {
+      noteText = '1. STAMP PINK BAR';
+    } else if (this.level.levelNumber === 2 && this.presses === 1) {
+      noteText = 'STAMP TO MIX ORANGE!';
+    }
+    const noteY = Math.max(this.sheetY + 26, minY - 22 + bob * 0.6);
+    this.drawFtueStickyNote(ctx, targetCx, noteY, noteText);
+
+    // Animated crisp tap hand right over the target block
+    const ftueT = Math.max(0, this.elapsedTime - this.ftueStartTime);
+    const cycle = (ftueT % 1.5) / 1.5;
+    const pressed = cycle >= 0.25 && cycle <= 0.55;
+    const liftY = pressed ? 0 : cycle < 0.25 ? (1 - cycle / 0.25) * 12 : Math.min(1, (cycle - 0.55) / 0.28) * 12;
+    const alpha = cycle > 0.86 ? 1 - (cycle - 0.86) / 0.14 : Math.min(1, cycle / 0.14);
+
+    if (cycle >= 0.28 && cycle <= 0.86) {
+      const rp = (cycle - 0.28) / 0.58;
+      ctx.save();
+      ctx.strokeStyle = p.inkBlack;
+      ctx.lineWidth = 2.2 * (1 - rp * 0.4);
+      ctx.globalAlpha = (1 - rp) * 0.65;
+      ctx.beginPath();
+      ctx.arc(targetCx, targetCy, 8 + rp * 24, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    this.drawFtueHand(ctx, targetCx, targetCy - liftY, alpha, pressed);
+  }
+
+  private drawFtueStickyNote(ctx: CanvasRenderingContext2D, cx: number, cy: number, text: string): void {
+    const p = this.level.palette;
+    ctx.save();
+    ctx.font = '700 13px "Patrick Hand", "Caveat", Inter, sans-serif';
+    const w = ctx.measureText(text).width + 20;
+    const h = 24;
+    const clampedCx = Math.max(
+      this.sheetX + w / 2 + 10,
+      Math.min(this.sheetX + this.sheetSize - w / 2 - 10, cx)
+    );
+    const x = clampedCx - w / 2;
+    const y = cy - h / 2;
+
+    // Warm hand-drawn sticky note shadow + card
+    ctx.fillStyle = 'rgba(43, 38, 35, 0.28)';
+    this.roundRect(ctx, x + 2.5, y + 3, w, h, 7);
+    ctx.fill();
+
+    ctx.fillStyle = '#fff2a6';
+    ctx.strokeStyle = p.inkBlack;
+    ctx.lineWidth = 2;
+    this.roundRect(ctx, x, y, w, h, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = p.inkBlack;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, clampedCx, cy + 0.5);
+    ctx.restore();
+  }
+
+  private drawFtueHand(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    alpha: number,
+    pressed: boolean
+  ): void {
+    if (alpha <= 0.02) return;
+    const ink = this.level.palette.inkBlack;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(x, y);
+
+    const ringR = pressed ? 10 : 14;
+    ctx.fillStyle = pressed ? 'rgba(255, 242, 166, 0.72)' : 'rgba(255, 242, 166, 0.35)';
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = pressed ? 2.2 : 1.6;
+    ctx.beginPath();
+    ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    const scale = pressed ? 0.92 : 1.02;
+    ctx.save();
+    ctx.translate(4, 5);
+    ctx.scale(scale, scale);
+    ctx.shadowColor = 'rgba(43, 38, 35, 0.35)';
+    ctx.shadowBlur = 6;
+    ctx.shadowOffsetY = 3;
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 2.0;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    ctx.beginPath();
+    ctx.moveTo(0, -3);
+    ctx.lineTo(5, 11);
+    ctx.lineTo(9, 9);
+    ctx.lineTo(13, 14);
+    ctx.lineTo(17, 13);
+    ctx.lineTo(19, 20);
+    ctx.quadraticCurveTo(18, 28, 9, 29);
+    ctx.quadraticCurveTo(1, 29, -3, 22);
+    ctx.lineTo(-8, 13);
+    ctx.quadraticCurveTo(-9, 10, -5, 9);
+    ctx.lineTo(-2, 12);
+    ctx.lineTo(-4, -1);
+    ctx.quadraticCurveTo(-4, -4, -1, -4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.restore();
   }
 
   private roundRect(

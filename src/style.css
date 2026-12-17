@@ -925,3 +925,20 @@ button {
   border-radius: 50% 44% 52% 46%;
   border: 1.8px solid var(--ink-black);
 }
+
+@keyframes ftuePulse {
+  0%, 100% {
+    transform: translateY(0) scale(1);
+    box-shadow: 0 0 0 0 rgba(255, 196, 0, 0.78), 2.5px 2.5px 0 var(--ink-black);
+  }
+  50% {
+    transform: translateY(-3px) scale(1.04);
+    box-shadow: 0 0 0 7px rgba(255, 196, 0, 0), 3.5px 4.5px 0 var(--ink-black);
+  }
+}
+
+.ftue-pulse {
+  animation: ftuePulse 1.15s ease-in-out infinite;
+  background: #fff2a6 !important;
+  border-color: var(--ink-black) !important;
+}

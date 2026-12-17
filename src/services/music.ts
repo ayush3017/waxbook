@@ -5,8 +5,17 @@ let masterGain: GainNode | null = null;
 let noiseBuffer: AudioBuffer | null = null;
 
 const MASTER_VOLUME = 0.26;
+const MUSIC_PREF_KEY = 'waxbook_music_v1';
 
-let musicEnabled = true;
+function loadMusicPref(): boolean {
+  try {
+    return localStorage.getItem(MUSIC_PREF_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+let musicEnabled = loadMusicPref();
 let started = false;
 let step = 0;
 let lifecycleBound = false;
@@ -314,6 +323,11 @@ export function isMusicEnabled(): boolean {
 
 export function setMusicEnabled(next: boolean): void {
   musicEnabled = next;
+  try {
+    localStorage.setItem(MUSIC_PREF_KEY, next ? '1' : '0');
+  } catch {
+    // ignore
+  }
   const ctx = ensureGraph();
   if (ctx && masterGain) {
     const now = ctx.currentTime;
