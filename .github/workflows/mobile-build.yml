@@ -5,7 +5,30 @@ on:
     branches: [main]
   workflow_dispatch:
 
+env:
+  VITE_PLAY_URL: ${{ vars.VITE_PLAY_URL }}
+  VITE_SERVICE_URL: ${{ vars.VITE_SERVICE_URL }}
+  VITE_IOS_STORE_URL: ${{ vars.VITE_IOS_STORE_URL }}
+  VITE_ANDROID_STORE_URL: ${{ vars.VITE_ANDROID_STORE_URL }}
+
 jobs:
+  gameplay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+        env:
+          VITE_SERVICE_URL: ''
+          VITE_PLAY_URL: ''
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: npm run test:ui
+
   android-debug-apk:
     runs-on: ubuntu-latest
     steps:
@@ -13,7 +36,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - uses: actions/setup-java@v4
@@ -28,10 +51,14 @@ jobs:
           npx cap sync android
 
       - name: Build Android Debug APK
+        env:
+          PLAY_GAMES_PROJECT_ID: ${{ vars.PLAY_GAMES_PROJECT_ID }}
+          PLAY_GAMES_RUSH_LEADERBOARD_ID: ${{ vars.PLAY_GAMES_RUSH_LEADERBOARD_ID }}
+          PLAY_BILLING_PUBLIC_KEY: ${{ vars.PLAY_BILLING_PUBLIC_KEY }}
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug :app:testDebugUnitTest
 
       - name: Upload Waxbook Debug APK
         uses: actions/upload-artifact@v4
@@ -46,7 +73,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Install dependencies & sync Capacitor iOS

@@ -9,25 +9,23 @@
     <meta name="theme-color" content="#dfd4be" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Caveat:wght@700&family=Patrick+Hand&display=swap"
-      rel="stylesheet"
-    />
+    <meta name="description" content="Can you make green without a green stamp? Mix wax colors, collect tiny prints and challenge a friend.">
     <title>Waxbook · Crayon Sketchbook Puzzle</title>
   </head>
   <body>
     <div id="app">
-      <canvas id="game"></canvas>
+      <section id="worktop">
+        <canvas id="game" aria-label="Stamp on the notebook grid"></canvas>
+        <div id="instruction" role="status"></div>
+      </section>
 
       <!-- TOP POST-IT NOTEBOOK BOOKMARK TABS + SINGLE MENU -->
       <header class="editorial-bar">
         <nav class="mode-pills" aria-label="Notebook Sections">
-          <button class="mode-pill active" id="btn-levels">PAGES</button>
-          <button class="mode-pill pill-rush" id="btn-rush">⚡ RUSH</button>
-          <button class="mode-pill pill-daily" id="btn-daily"><span id="daily-btn-label">DAILY</span></button>
-          <button class="mode-pill pill-studio" id="btn-sandbox">✎ DOODLE</button>
+          <button class="mode-pill active" id="btn-levels">Pages</button>
+          <button class="mode-pill pill-rush" id="btn-rush">Rush</button>
+          <button class="mode-pill pill-daily" id="btn-daily"><span id="daily-btn-label">Daily</span></button>
+          <button class="mode-pill pill-studio" id="btn-sandbox">Doodle</button>
         </nav>
         <button class="drawer-btn" id="btn-studio-menu" title="Crayon Box & Sound" aria-label="Notebook Settings">
           ☰
@@ -38,7 +36,7 @@
       <section class="proof-stage-header" id="target-strip">
         <button class="target-frame" id="btn-peek-target" title="Tap to peek goal colors on your page">
           <canvas id="target-thumb" width="76" height="76"></canvas>
-          <span class="peek-stamp" id="peek-label">PEEK</span>
+          <span class="peek-stamp" id="peek-label">GOAL</span>
         </button>
 
         <div class="editorial-meta">
@@ -63,13 +61,15 @@
         </div>
       </section>
 
+      <button id="album" aria-label="Open my sketchbook"></button>
+
       <!-- DOODLE SANDBOX BAR -->
       <section class="sandbox-header hidden" id="sandbox-bar">
-        <span class="sb-title">✎ FREE DOODLE PAGE</span>
+        <button id="btn-create" class="sb-chip">Invite a friend ↗</button>
         <div class="sb-controls">
           <button class="sb-chip" id="btn-sb-mirror">FOLD: OFF</button>
           <button class="sb-chip" id="btn-sb-shape">SHAPE ↻</button>
-          <button class="sb-chip sb-danger" id="btn-sb-clear">NEW PAGE</button>
+          <button class="sb-chip sb-danger" id="btn-sb-clear">Clear</button>
         </div>
       </section>
 
@@ -96,7 +96,7 @@
       </footer>
 
       <!-- PAGE COMPLETE STICKER MODAL -->
-      <div class="modal-overlay hidden" id="victory-overlay">
+      <div class="modal-overlay hidden" id="victory-overlay" role="dialog" aria-modal="true" aria-labelledby="victory-title">
         <div class="modal-card victory-card">
           <div class="modal-ribbon"></div>
           <div class="victory-kicker" id="victory-kicker">PAGE COMPLETE!</div>
@@ -107,6 +107,7 @@
           </div>
           <h2 class="victory-title" id="victory-title">First Overprint</h2>
           <p class="victory-stats" id="victory-stats">2 Stamps (Par 2)</p>
+          <div id="reward"></div>
           <div class="victory-actions">
             <button class="btn-secondary" id="btn-replay">REDO PAGE</button>
             <button class="btn-primary" id="btn-next">TURN PAGE →</button>
@@ -115,7 +116,7 @@
       </div>
 
       <!-- NOTEBOOK INDEX & CRAYON BOX SHEET -->
-      <div class="modal-overlay hidden" id="sheet-overlay">
+      <div class="modal-overlay hidden" id="sheet-overlay" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
         <div class="modal-card sheet-card">
           <div class="modal-ribbon"></div>
           <div class="sheet-header">

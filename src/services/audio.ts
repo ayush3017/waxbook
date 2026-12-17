@@ -29,8 +29,14 @@ function ensureContext(): AudioContext | null {
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return null;
-    ctx = new AudioCtx();
-    createNoiseBuffer(ctx);
+    try {
+      ctx = new AudioCtx();
+      createNoiseBuffer(ctx);
+    } catch {
+      // A blocked audio context must not prevent stamping or a later retry.
+      ctx = null;
+      return null;
+    }
   }
   if (ctx.state !== 'running') {
     void ctx.resume().catch(() => {});

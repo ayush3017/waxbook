@@ -108,8 +108,27 @@ export const RISO_PALETTES: RisoPalette[] = [
   },
 ];
 
+const pigments = [
+  ['#007eb3', '#d22a6b', '#8039ad', '#ffc617', '#00895e', '#eb6120'],
+  ['#0081b8', '#ff6784', '#633bd0', '#e1cc26', '#00a783', '#ea6f25'],
+  ['#5164ef', '#d5309a', '#652cc3', '#ffc52e', '#00ab76', '#f45023'],
+  ['#4aa7ee', '#f33a69', '#a153be', '#f8cd25', '#62b547', '#ff763f'],
+  ['#236bdd', '#ed327f', '#6739c6', '#eac600', '#1fbb8e', '#ed6312'],
+  ['#267eaa', '#cf3859', '#98468a', '#e8af22', '#549f5d', '#df5c24'],
+  ['#1a96d3', '#de224b', '#8943cd', '#ffbc18', '#08aa61', '#ff5026'],
+  ['#278ae4', '#ed5e95', '#7760c9', '#f3ce41', '#03a090', '#ec6921'],
+];
+export const rewardPalettes: RisoPalette[] = pigments.map((colors, i) => ({
+  ...RISO_PALETTES[0],
+  id: 'book' + i,
+  name:
+    ['Wildflower', 'Reef', 'Moonlight', 'Sherbet', 'Nebula', 'Woodland', 'Firelight', 'Glacier'][i] +
+    ' crayons',
+  mixes: ['#fcf8ee', ...colors, '#352f39'] as RisoPalette['mixes'],
+}));
+
 export function getRisoPaletteById(id: string): RisoPalette | undefined {
-  return RISO_PALETTES.find((p) => p.id === id);
+  return [...RISO_PALETTES, ...rewardPalettes].find((p) => p.id === id);
 }
 
 export function getRisoPaletteForLevel(levelNumber: number, preferredThemeId = 'auto'): RisoPalette {

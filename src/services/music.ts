@@ -56,7 +56,14 @@ function buildGraph(): AudioContext | null {
     }
   }
 
-  const nextCtx = new AudioCtx();
+  let nextCtx: AudioContext;
+  try {
+    nextCtx = new AudioCtx();
+  } catch {
+    // The browser may refuse a new context during an interruption. Retry on the next gesture.
+    audioCtx = null;
+    return null;
+  }
   audioCtx = nextCtx;
   lastAudioTime = -1;
   stalledTicks = 0;
@@ -173,35 +180,6 @@ function bindLifecycle(): void {
 
   window.addEventListener('pageshow', scheduleForegroundResume);
   window.addEventListener('focus', scheduleForegroundResume);
-
-  const onUserGesture = () => {
-    if (!started || !musicEnabled) return;
-    if (stalledTicks > 0) {
-      const rebuilt = buildGraph();
-      if (rebuilt) {
-        playSilentUnlockPulse(rebuilt);
-        void rebuilt.resume().catch(() => {});
-      }
-      return;
-    }
-    if (!audioCtx || audioCtx.state !== 'running') {
-      resumeAudioContext(true);
-    }
-  };
-  window.addEventListener('pointerdown', onUserGesture, { passive: true, capture: true });
-  window.addEventListener('touchstart', onUserGesture, { passive: true, capture: true });
-}
-
-function ensureGraph(): AudioContext | null {
-  if (typeof window === 'undefined') return null;
-  bindLifecycle();
-  if (!audioCtx || audioCtx.state === 'closed') {
-    buildGraph();
-  }
-  if (audioCtx && audioCtx.state !== 'running') {
-    void audioCtx.resume().catch(() => {});
-  }
-  return audioCtx;
 }
 
 function playRhodesChord(now: number, freqs: number[]): void {
@@ -307,12 +285,16 @@ function tickGroove(): void {
   step = (step + 1) % 32;
 }
 
+// Invoked within a user gesture. Keep a single groove timer across retries.
 export function startStudioMusic(): void {
-  const ctx = ensureGraph();
-  if (!ctx) return;
+  if (!musicEnabled || document.hidden) return;
   if (!started) {
+    bindLifecycle();
+    if (!buildGraph()) return;
     started = true;
     window.setInterval(tickGroove, 288); // 104 BPM 8th-note groove
+  } else if (stalledTicks > 0) {
+    buildGraph();
   }
   resumeAudioContext(true);
 }
@@ -328,15 +310,10 @@ export function setMusicEnabled(next: boolean): void {
   } catch {
     // ignore
   }
-  const ctx = ensureGraph();
-  if (ctx && masterGain) {
-    const now = ctx.currentTime;
+  if (next) startStudioMusic();
+  if (audioCtx && masterGain) {
+    const now = audioCtx.currentTime;
     masterGain.gain.cancelScheduledValues(now);
     masterGain.gain.setTargetAtTime(next ? MASTER_VOLUME : 0.0001, now, 0.14);
-  }
-  if (next && !started) {
-    startStudioMusic();
-  } else if (next) {
-    resumeAudioContext(true);
   }
 }

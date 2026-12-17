@@ -9,7 +9,12 @@
     "preview": "vite preview --host",
     "cap:sync": "npm run build && npx cap sync",
     "cap:android": "npx cap open android",
-    "cap:ios": "npx cap open ios"
+    "cap:ios": "npx cap open ios",
+    "test": "node --test tests/*.test.mjs",
+    "test:ui": "playwright test",
+    "serve": "node server/serve.mjs",
+    "capture": "npm run build && node scripts/capture.mjs",
+    "standalone": "node scripts/standalone.mjs"
   },
   "dependencies": {
     "@capacitor-community/admob": "^9.1.0",
@@ -17,12 +22,15 @@
     "@capacitor/core": "^9.2.0",
     "@capacitor/haptics": "^9.0.0",
     "@capacitor/ios": "^9.2.0",
+    "@capacitor/share": "^9.0.2",
     "@capacitor/splash-screen": "^9.0.2",
     "@capacitor/status-bar": "^9.0.2"
   },
   "devDependencies": {
     "@capacitor/assets": "^4.0.0",
     "@capacitor/cli": "^9.2.0",
+    "@playwright/test": "^1.66.0",
+    "prettier": "^3.10.3",
     "typescript": "^7.0.2",
     "vite": "^8.4.4"
   }

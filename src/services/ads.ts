@@ -62,13 +62,18 @@ export function isOnline(): boolean {
   return typeof navigator === 'undefined' ? true : navigator.onLine;
 }
 
-/**
- * Core Campaign Posters & Free Press work offline; Extras (Hints, Daily Print,
- * Press Rush) require an internet connection unless Ad-Free is unlocked.
- */
-export function canAccessOnlineFeature(): boolean {
-  return isAdsRemoved() || isOnline();
+// A session here lasts until the app process or web document is reloaded.
+function firstVisit(): boolean {
+  try {
+    const key = 'waxbook_opened';
+    const first = !localStorage.getItem(key);
+    localStorage.setItem(key, '1');
+    return first;
+  } catch {
+    return true;
+  }
 }
+const protectFirstSession = firstVisit();
 
 type AdSlot = 'banner' | 'interstitial' | 'rewarded';
 
@@ -86,7 +91,13 @@ function getAdId(slot: AdSlot): { adId: string; isTesting: boolean } {
   };
 }
 
+let adFree = cachedAdFree();
+
 export function isAdsRemoved(): boolean {
+  return adFree;
+}
+
+function cachedAdFree(): boolean {
   try {
     return localStorage.getItem(ADS_REMOVED_KEY) === '1';
   } catch {
@@ -95,6 +106,8 @@ export function isAdsRemoved(): boolean {
 }
 
 export async function setAdsRemoved(removed: boolean): Promise<void> {
+  if (adFree === removed) return;
+  adFree = removed;
   try {
     localStorage.setItem(ADS_REMOVED_KEY, removed ? '1' : '0');
   } catch {
@@ -102,7 +115,9 @@ export async function setAdsRemoved(removed: boolean): Promise<void> {
   }
   if (removed) {
     await removeBanner();
-  } else if (initialized) {
+  } else if (!initialized) {
+    await initAds();
+  } else if (!protectFirstSession) {
     void preloadInterstitial();
   }
 }
@@ -195,7 +210,7 @@ export async function preloadInterstitial(): Promise<void> {
 }
 
 export async function preloadRewarded(): Promise<void> {
-  if (!Capacitor.isNativePlatform() || !initialized) return;
+  if (!Capacitor.isNativePlatform() || !initialized || isAdsRemoved()) return;
   if (rewardedReady || rewardedLoading) return;
 
   rewardedLoading = true;
@@ -215,7 +230,7 @@ export async function preloadRewarded(): Promise<void> {
 }
 
 export async function initAds(): Promise<void> {
-  if (!Capacitor.isNativePlatform()) return;
+  if (!Capacitor.isNativePlatform() || isAdsRemoved()) return;
   if (!onlineListenerBound && typeof window !== 'undefined') {
     onlineListenerBound = true;
     window.addEventListener('online', () => {
@@ -240,7 +255,7 @@ export async function initAds(): Promise<void> {
     attachAdLifecycleListeners();
     await runConsentAndTrackingFlow();
 
-    if (!isAdsRemoved()) {
+    if (!protectFirstSession && !isAdsRemoved()) {
       void preloadInterstitial();
     }
     void preloadRewarded();
@@ -277,7 +292,7 @@ export async function removeBanner(): Promise<void> {
 }
 
 export async function maybeShowInterstitialAfterLevel(levelNumber: number): Promise<void> {
-  if (isAdsRemoved() || levelNumber <= 3) return;
+  if (protectFirstSession || isAdsRemoved() || levelNumber <= 3) return;
   levelsSinceLastInterstitial += 1;
   if (levelsSinceLastInterstitial < INTERSTITIAL_LEVEL_CADENCE) return;
 

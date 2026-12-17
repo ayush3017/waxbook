@@ -14,6 +14,21 @@ android {
         applicationId "com.cozypuzzleworks.waxbook"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
+        def billingKey = providers.environmentVariable("PLAY_BILLING_PUBLIC_KEY").orElse("").get().trim()
+        if (!(billingKey ==~ /[A-Za-z0-9+\/=]*/)) throw new GradleException("Invalid Play billing public key")
+        resValue "string", "play_billing_public_key", billingKey
+        // These public IDs come from the Play Games Services configuration, not AdMob.
+        def gamesId = providers.gradleProperty("PLAY_GAMES_PROJECT_ID")
+            .orElse(providers.environmentVariable("PLAY_GAMES_PROJECT_ID")).orElse("").get().trim()
+        def rushId = providers.gradleProperty("PLAY_GAMES_RUSH_LEADERBOARD_ID")
+            .orElse(providers.environmentVariable("PLAY_GAMES_RUSH_LEADERBOARD_ID")).orElse("").get().trim()
+        if (gamesId || rushId) {
+            if (!(gamesId ==~ /[1-9][0-9]*/) || !(rushId ==~ /[A-Za-z0-9_-]+/)) {
+                throw new GradleException("Set both PLAY_GAMES_PROJECT_ID and PLAY_GAMES_RUSH_LEADERBOARD_ID, or leave both empty.")
+            }
+        }
+        resValue "string", "game_services_project_id", gamesId
+        resValue "string", "play_games_rush_leaderboard_id", rushId
         versionCode 1
         versionName "1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -23,6 +38,7 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    buildFeatures { resValues = true }
     buildTypes {
         release {
             minifyEnabled false
@@ -32,6 +48,8 @@ android {
 }
 
 dependencies {
+    implementation "com.google.android.gms:play-services-games-v2:22.1.0"
+    implementation "com.android.billingclient:billing:9.2.1"
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"

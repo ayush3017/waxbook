@@ -1,4 +1,6 @@
-import { getRisoPaletteForLevel, type RisoPalette } from './palettes';
+import { chapterFor, PAGES_PER_CHAPTER } from './chapters.ts';
+export { TOTAL_HANDCRAFTED_POSTERS } from './chapters.ts';
+import { getRisoPaletteForLevel, type RisoPalette } from './palettes.ts';
 
 // Subtractive CMY overprint ink bitmasks
 export const INK_EMPTY = 0;
@@ -23,7 +25,15 @@ export type StampShapeId =
   | 'frame'
   | 'duo2x2'
   | 'duoBar'
-  | 'single';
+  | 'single'
+  | 'arch'
+  | 'peak'
+  | 'step'
+  | 'cross'
+  | 'gem'
+  | 'wave'
+  | 'seed'
+  | `cut:${string}`;
 
 export type MirrorMode = 'none' | 'vertical' | 'horizontal';
 
@@ -42,6 +52,7 @@ export interface StampTool {
   label: string;
   /** Optional finite uses (undefined = unlimited within press budget) */
   uses?: number;
+  fold?: MirrorMode; // A shared Doodle can change folds between stamps.
 }
 
 export interface SolutionStep {
@@ -72,12 +83,58 @@ export interface ChromaPosterLevel {
   dailyDateKey?: string;
   isRush?: boolean;
   isSandbox?: boolean;
+  illustration?: number;
+  challenge?: string;
+  intro?: boolean;
 }
 
-export const TOTAL_HANDCRAFTED_POSTERS = 30;
-
-const BASE_SHAPES: Record<StampShapeId, StampCellOffset[]> = {
+const BASE_SHAPES: Record<Exclude<StampShapeId, `cut:${string}`>, StampCellOffset[]> = {
   single: [{ dc: 0, dr: 0 }],
+  arch: [
+    { dc: -1, dr: 2 },
+    { dc: -1, dr: 1 },
+    { dc: -1, dr: 0 },
+    { dc: 0, dr: 0 },
+    { dc: 1, dr: 0 },
+    { dc: 1, dr: 1 },
+    { dc: 1, dr: 2 },
+  ],
+  peak: [
+    { dc: -1, dr: 1 },
+    { dc: 0, dr: 0 },
+    { dc: 1, dr: 1 },
+  ],
+  step: [
+    { dc: -1, dr: 1 },
+    { dc: 0, dr: 1 },
+    { dc: 0, dr: 0 },
+    { dc: 1, dr: 0 },
+    { dc: 1, dr: -1 },
+  ],
+  cross: [
+    { dc: -1, dr: -1 },
+    { dc: 1, dr: -1 },
+    { dc: 0, dr: 0 },
+    { dc: -1, dr: 1 },
+    { dc: 1, dr: 1 },
+  ],
+  gem: [
+    { dc: 0, dr: -1 },
+    { dc: 1, dr: 0 },
+    { dc: 0, dr: 1 },
+    { dc: -1, dr: 0 },
+  ],
+  wave: [
+    { dc: -2, dr: 0 },
+    { dc: -1, dr: -1 },
+    { dc: 0, dr: 0 },
+    { dc: 1, dr: -1 },
+    { dc: 2, dr: 0 },
+  ],
+  seed: [
+    { dc: 0, dr: 0 },
+    { dc: 1, dr: 1 },
+  ],
   block2: [
     { dc: 0, dr: 0 },
     { dc: 1, dr: 0 },
@@ -159,7 +216,9 @@ const BASE_SHAPES: Record<StampShapeId, StampCellOffset[]> = {
 };
 
 export function getRotatedOffsets(shape: StampShapeId, rot: 0 | 1 | 2 | 3): StampCellOffset[] {
-  const base = BASE_SHAPES[shape];
+  const base: StampCellOffset[] = shape.startsWith('cut:')
+    ? [...shape.slice(4)].map((ch) => ({ dc: parseInt(ch, 36) % 5, dr: Math.floor(parseInt(ch, 36) / 5) }))
+    : BASE_SHAPES[shape as keyof typeof BASE_SHAPES];
   return base.map(({ dc, dr, slot }) => {
     let c = dc;
     let r = dr;
@@ -219,13 +278,13 @@ export function getStampFootprint(
   mirror: MirrorMode
 ): StampedCellEffect[] {
   const offsets = getRotatedOffsets(tool.shape, rot);
+  mirror = tool.fold ?? mirror;
   const raw: StampedCellEffect[] = [];
 
   for (const off of offsets) {
     const col = anchorCol + off.dc;
     const row = anchorRow + off.dr;
-    const ink: InkChannel =
-      off.slot === 1 && tool.secondaryInk !== undefined ? tool.secondaryInk : tool.ink;
+    const ink: InkChannel = off.slot === 1 && tool.secondaryInk !== undefined ? tool.secondaryInk : tool.ink;
     if (col >= 0 && col < gridSize && row >= 0 && row < gridSize) {
       raw.push({ col, row, ink });
     }
@@ -306,14 +365,18 @@ export function gridsMatch(a: number[], b: number[]): boolean {
 }
 
 export function computeMatchPercent(current: number[], target: number[], fixedMask: number[]): number {
+  // Credit each correct layer, including a partially mixed cell. Stray ink
+  // increases the denominator so a dirty page can never show 100%.
+  let filled = 0;
   let total = 0;
-  let matched = 0;
   for (let i = 0; i < target.length; i++) {
     if (fixedMask[i]) continue;
-    total += 1;
-    if (current[i] === target[i]) matched += 1;
+    for (const ink of [INK_C, INK_M, INK_Y]) {
+      if ((current[i] | target[i]) & ink) total++;
+      if (current[i] & target[i] & ink) filled++;
+    }
   }
-  return total === 0 ? 100 : Math.round((matched / total) * 100);
+  return total === filled ? 100 : Math.min(99, Math.round((filled / total) * 100));
 }
 
 export function computeStars(presses: number, parPresses: number): number {
@@ -332,7 +395,7 @@ function makeMask(size: number, coords: Array<[number, number]>): number[] {
   return mask;
 }
 
-function buildConstructedPoster(cfg: {
+export function buildConstructedPoster(cfg: {
   levelNumber: number;
   title: string;
   hintText: string;
@@ -446,7 +509,7 @@ export function getChromaPosterLevel(levelNumber: number, preferredThemeId = 'au
       return buildConstructedPoster({
         levelNumber: 3,
         title: 'Indigo Corner',
-        hintText: 'Cyan + Pink = Deep Indigo. Rotate the L-plate to match!',
+        hintText: 'Layer pink over the blue L to make violet. No turn needed.',
         gridSize: 4,
         palette,
         tools: [t('cL', 'L3', INK_C, 'CYAN L'), t('m2', 'block2', INK_M, 'PINK 2×2')],
@@ -624,10 +687,7 @@ export function getChromaPosterLevel(levelNumber: number, preferredThemeId = 'au
         hintText: 'NEW: Duo Rubber Plates print TWO colors in 1 slam! Rotate to align Cyan & Pink.',
         gridSize: 4,
         palette,
-        tools: [
-          t('duoCM', 'duo2x2', INK_C, 'C|M 2×2', INK_M),
-          t('y2', 'block2', INK_Y, 'YELLOW 2×2'),
-        ],
+        tools: [t('duoCM', 'duo2x2', INK_C, 'C|M 2×2', INK_M), t('y2', 'block2', INK_Y, 'YELLOW 2×2')],
         solution: [
           { toolIndex: 0, col: 1, row: 1, rot: 1 },
           { toolIndex: 1, col: 1, row: 1, rot: 0 },
@@ -660,10 +720,7 @@ export function getChromaPosterLevel(levelNumber: number, preferredThemeId = 'au
         hintText: 'Cross two Duo Bars (C|Y & M|Y) into a 4-color Risograph weave!',
         gridSize: 4,
         palette,
-        tools: [
-          t('dCY', 'duoBar', INK_C, 'C|Y BAR', INK_Y),
-          t('dMY', 'duoBar', INK_M, 'M|Y BAR', INK_Y),
-        ],
+        tools: [t('dCY', 'duoBar', INK_C, 'C|Y BAR', INK_Y), t('dMY', 'duoBar', INK_M, 'M|Y BAR', INK_Y)],
         solution: [
           { toolIndex: 0, col: 1, row: 1, rot: 0 },
           { toolIndex: 1, col: 2, row: 1, rot: 1 },
@@ -834,7 +891,11 @@ export function getChromaPosterLevel(levelNumber: number, preferredThemeId = 'au
         gridSize: 4,
         mirror: 'vertical',
         palette,
-        tools: [t('cL', 'L4', INK_C, 'CYAN L'), t('m3', 'bar3', INK_M, 'PINK 3'), t('y2', 'block2', INK_Y, 'YELLOW 2×2')],
+        tools: [
+          t('cL', 'L4', INK_C, 'CYAN L'),
+          t('m3', 'bar3', INK_M, 'PINK 3'),
+          t('y2', 'block2', INK_Y, 'YELLOW 2×2'),
+        ],
         solution: [
           { toolIndex: 0, col: 0, row: 1, rot: 0 },
           { toolIndex: 1, col: 1, row: 2, rot: 1 },
@@ -985,7 +1046,7 @@ export function getChromaPosterLevel(levelNumber: number, preferredThemeId = 'au
         solution: [
           { toolIndex: 0, col: 1, row: 1, rot: 1 },
           { toolIndex: 1, col: 3, row: 1, rot: 0 },
-          { toolIndex: 2, col: 2, row: 1, rot: 0 },
+          { toolIndex: 2, col: 3, row: 1, rot: 0 },
         ],
       });
 
@@ -1012,13 +1073,97 @@ export function getChromaPosterLevel(levelNumber: number, preferredThemeId = 'au
         ],
       });
 
-    // =========================================================
-    // CHAPTERS 04+ (31+) — Guaranteed-Solvable Constructed Studio Posters!
-    // =========================================================
     default: {
-      return buildProceduralPoster(levelNumber, palette, false);
+      const page = chapterFor(levelNumber)?.pages?.[(levelNumber - 1) % PAGES_PER_CHAPTER];
+      if (!page) return buildProceduralPoster(levelNumber, palette, false);
+      const [title, presses, hintText, layout] = page;
+      const { tools, solution } = readPresses(presses);
+      return buildConstructedPoster({
+        levelNumber,
+        title,
+        hintText,
+        palette,
+        tools,
+        solution,
+        extraBudget: Math.min(2, 8 - solution.length),
+        gridSize: layout?.size ?? 5,
+        mirror: layout?.fold,
+        fixedCoords: layout?.mask?.split(' ').map(cellCoords),
+      });
     }
   }
+}
+
+// Retain the original seeded puzzles for pre-expansion invites and collected prints.
+export function legacyPoster(page: number, theme = 'auto') {
+  return buildProceduralPoster(page, getRisoPaletteForLevel(page, theme), false);
+}
+
+const plateShapes: Record<string, StampShapeId> = {
+  box: 'block2',
+  bar: 'bar3',
+  rail: 'bar4',
+  wash: 'half2x4',
+  toe: 'L3',
+  el: 'L4',
+  tee: 'T4',
+  plus: 'plus',
+  slash: 'diag3',
+  ring: 'frame',
+  dot: 'single',
+  arch: 'arch',
+  peak: 'peak',
+  step: 'step',
+  cross: 'cross',
+  gem: 'gem',
+  wave: 'wave',
+  seed: 'seed',
+};
+const colors = { B: INK_C, P: INK_M, Y: INK_Y } as const;
+const inks = { ...colors, E: INK_BLEACH, T: INK_TAPE } as const;
+const labels = { B: 'Blue', P: 'Pink', Y: 'Yellow', E: 'Erase', T: 'Tape' };
+function cellCoords(cell: string): [number, number] {
+  return [cell.charCodeAt(0) - 97, Number(cell[1]) - 1];
+}
+
+// Translate the chapter notation to ordinary engine tools and anchor points.
+// Repeated placements reuse the same tray slot, including rotated stamps.
+function readPresses(presses: string) {
+  const tools: StampTool[] = [];
+  const solution = presses.split(' ').map((mark): SolutionStep => {
+    const parsed = /^([BPYET])([BPY]?)([a-z]+)\.([a-e][1-5])([rul]?)$/.exec(mark);
+    if (!parsed) throw Error('Unknown stamp ' + mark);
+    const [, primary, secondary, plate, cell, turn] = parsed;
+    const shape = secondary
+      ? ({ box: 'duo2x2', rail: 'duoBar' } as const)[plate as 'box' | 'rail']
+      : plateShapes[plate];
+    if (!shape) throw Error('Unknown plate ' + mark);
+    const id = mark.split('.')[0];
+    let toolIndex = tools.findIndex((tool) => tool.id === id);
+    if (toolIndex === -1) {
+      toolIndex = tools.length;
+      const label = secondary ? primary + ' / ' + secondary : labels[primary as keyof typeof inks];
+      tools.push(
+        t(id, shape, inks[primary as keyof typeof inks], label, colors[secondary as keyof typeof colors])
+      );
+    }
+    const rot = ['', 'r', 'u', 'l'].indexOf(turn) as SolutionStep['rot'];
+    const offsets = getRotatedOffsets(shape, rot);
+    const [x, y] = cellCoords(cell);
+    return {
+      toolIndex,
+      rot,
+      col: x - Math.min(...offsets.map((o) => o.dc)),
+      row: y - Math.min(...offsets.map((o) => o.dr)),
+    };
+  });
+  return { tools, solution };
+}
+
+export function mixSeed(n: number): number {
+  let x = Math.imul(n ^ (n >>> 16), 0x7feb352d);
+  x = Math.imul(x ^ (x >>> 15), 0x846ca68b);
+  return (x ^ (x >>> 16)) >>> 0;
 }
 
 function buildProceduralPoster(
@@ -1028,17 +1173,45 @@ function buildProceduralPoster(
   dailyDateKey?: string
 ): ChromaPosterLevel {
   const seed = isDaily
-    ? Number((dailyDateKey ?? '20260101').replace(/-/g, '')) * 97 + 13
+    ? mixSeed(Number((dailyDateKey ?? '20260101').replaceAll('-', '')))
     : levelNumber * 6151 + 317;
   const rand = seededRandom(seed);
 
   const prefixes = [
-    'Swiss', 'Bauhaus', 'Kyoto', 'Cobalt', 'Vermilion', 'Indigo', 'Cotton', 'Monolith',
-    'Offset', 'Halftone', 'Duotone', 'Riso', 'Studio', 'Prism', 'Gallery', 'Paper',
+    'Swiss',
+    'Bauhaus',
+    'Kyoto',
+    'Cobalt',
+    'Vermilion',
+    'Indigo',
+    'Cotton',
+    'Monolith',
+    'Offset',
+    'Halftone',
+    'Duotone',
+    'Riso',
+    'Studio',
+    'Prism',
+    'Gallery',
+    'Paper',
   ];
   const suffixes = [
-    'Folio', 'Edition', 'Proof', 'Matrix', 'Fold', 'Weave', 'Plinth', 'Imprint',
-    'Cutout', 'Spectrum', 'Specimen', 'Register', 'Mosaic', 'Plate', 'Poster', 'Grid',
+    'Folio',
+    'Edition',
+    'Proof',
+    'Matrix',
+    'Fold',
+    'Weave',
+    'Plinth',
+    'Imprint',
+    'Cutout',
+    'Spectrum',
+    'Specimen',
+    'Register',
+    'Mosaic',
+    'Plate',
+    'Poster',
+    'Grid',
   ];
   const idx = Math.max(0, levelNumber - 31);
   const title = isDaily
@@ -1064,9 +1237,7 @@ function buildProceduralPoster(
   const useDuo = rand() < 0.55;
   const useBleach = rand() < 0.4;
   const tools: StampTool[] = [
-    useDuo
-      ? t('t0', 'duo2x2', INK_C, 'C|M 2×2', INK_M)
-      : t('t0', pickShape(), INK_C, 'CYAN'),
+    useDuo ? t('t0', 'duo2x2', INK_C, 'C|M 2×2', INK_M) : t('t0', pickShape(), INK_C, 'CYAN'),
     t('t1', pickShape(), INK_Y, 'YELLOW'),
     t('t2', pickShape(), INK_M, 'PINK'),
   ];
@@ -1086,7 +1257,7 @@ function buildProceduralPoster(
     // Try up to 12 placements to pick one that visibly transforms >= 2 cells
     let bestStep: SolutionStep | null = null;
     for (let attempt = 0; attempt < 12; attempt++) {
-      const rot = (Math.floor(rand() * 4) as 0 | 1 | 2 | 3);
+      const rot = Math.floor(rand() * 4) as 0 | 1 | 2 | 3;
       const clamped = clampAnchorToSheet(
         tool.shape,
         Math.floor(rand() * gridSize),
@@ -1119,18 +1290,11 @@ function buildProceduralPoster(
   // Fallback guarantee: at least 2 valid steps
   if (solution.length < 2) {
     solution.length = 0;
-    solution.push(
-      { toolIndex: 0, col: 1, row: 1, rot: 0 },
-      { toolIndex: 1, col: 2, row: 1, rot: 1 }
-    );
+    solution.push({ toolIndex: 0, col: 1, row: 1, rot: 0 }, { toolIndex: 1, col: 2, row: 1, rot: 1 });
   }
 
   const mirrorHint =
-    mirror === 'vertical'
-      ? '∥ Mirror V active · '
-      : mirror === 'horizontal'
-        ? '═ Mirror H active · '
-        : '';
+    mirror === 'vertical' ? '∥ Mirror V active · ' : mirror === 'horizontal' ? '═ Mirror H active · ' : '';
 
   return buildConstructedPoster({
     levelNumber,
@@ -1156,9 +1320,13 @@ export function getDailyPosterLevel(dateKey: string, preferredThemeId = 'auto'):
 /**
  * Rapid-fire 2-stamp posters for ⚡ PRESS RUSH (60s Arcade Mode)!
  */
-export function getPressRushPoster(stageIndex: number, preferredThemeId = 'auto'): ChromaPosterLevel {
+export function getPressRushPoster(
+  stageIndex: number,
+  preferredThemeId = 'auto',
+  weekSeed = 0
+): ChromaPosterLevel {
   const palette = getRisoPaletteForLevel((stageIndex % 5) + 1, preferredThemeId);
-  const rand = seededRandom(stageIndex * 3571 + (Date.now() % 997));
+  const rand = seededRandom(mixSeed(weekSeed + stageIndex * 3571));
   const shapes: StampShapeId[] = ['block2', 'bar3', 'L3', 'T4', 'plus', 'diag3', 'duo2x2'];
   const sA = shapes[Math.floor(rand() * shapes.length)];
   const sB = shapes[Math.floor(rand() * shapes.length)];
@@ -1167,8 +1335,12 @@ export function getPressRushPoster(stageIndex: number, preferredThemeId = 'auto'
   const inkB = inks[(stageIndex + 1) % 3];
 
   const tools: StampTool[] = [
-    sA === 'duo2x2' ? t('r0', 'duo2x2', inkA, 'DUO', inkB) : t('r0', sA, inkA, inkA === 1 ? 'CYAN' : inkA === 2 ? 'PINK' : 'YELLOW'),
-    sB === 'duo2x2' ? t('r1', 'duo2x2', inkB, 'DUO', inks[(stageIndex + 2) % 3]) : t('r1', sB, inkB, inkB === 1 ? 'CYAN' : inkB === 2 ? 'PINK' : 'YELLOW'),
+    sA === 'duo2x2'
+      ? t('r0', 'duo2x2', inkA, 'DUO', inkB)
+      : t('r0', sA, inkA, inkA === 1 ? 'CYAN' : inkA === 2 ? 'PINK' : 'YELLOW'),
+    sB === 'duo2x2'
+      ? t('r1', 'duo2x2', inkB, 'DUO', inks[(stageIndex + 2) % 3])
+      : t('r1', sB, inkB, inkB === 1 ? 'CYAN' : inkB === 2 ? 'PINK' : 'YELLOW'),
   ];
 
   const gridSize = 4;
@@ -1180,7 +1352,7 @@ export function getPressRushPoster(stageIndex: number, preferredThemeId = 'auto'
 
   for (let s = 0; s < 2; s++) {
     for (let tries = 0; tries < 10; tries++) {
-      const rot = (Math.floor(rand() * 4) as 0 | 1 | 2 | 3);
+      const rot = Math.floor(rand() * 4) as 0 | 1 | 2 | 3;
       const clamped = clampAnchorToSheet(
         tools[s].shape,
         1 + Math.floor(rand() * 2),
@@ -1206,7 +1378,10 @@ export function getPressRushPoster(stageIndex: number, preferredThemeId = 'auto'
   return buildConstructedPoster({
     levelNumber: stageIndex + 1,
     title: `Rush Print #${stageIndex + 1}`,
-    hintText: mirror === 'vertical' ? '⚡ Mirror Fold Rush! Stamp fast!' : '⚡ Fast 2-stamp overprint — keep your combo hot!',
+    hintText:
+      mirror === 'vertical'
+        ? '⚡ Mirror Fold Rush! Stamp fast!'
+        : '⚡ Fast 2-stamp overprint — keep your combo hot!',
     gridSize: 4,
     mirror,
     tools,

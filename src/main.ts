@@ -1,9 +1,28 @@
+import { Capacitor } from '@capacitor/core';
+import { getTodayKey, moveDay, weeklyDates, dayNumber } from './game/calendar';
+import { dailyPage, freeBooks, illustration, mysteryFor } from './game/illustrations';
+import { chapterFor, PAGES_PER_CHAPTER } from './game/chapters';
+import { encodeDrawing, puzzleCode, readChallenge, shapes } from './game/challenge';
+import { el, node, button, sticker, coverCard, ribbon, notebook, chapterMap } from './notebookUI';
+import { invite, inviteText, stores } from './services/community';
+import { currentRushWeek, showRushRankings } from './rushRankings';
+import {
+  buy,
+  offers,
+  ownsBooks,
+  setupShop,
+  storeEnabled,
+  previewBooks,
+  isPending,
+  checkoutBusy,
+  type Offer,
+  type ProductId,
+} from './services/shop';
 import './style.css';
 import { ChromaPressEngine, renderTargetThumbnail } from './game/engine';
 import {
   computeStars,
   getChromaPosterLevel,
-  getDailyPosterLevel,
   getFreePressSandbox,
   getPressRushPoster,
   getRotatedOffsets,
@@ -12,22 +31,23 @@ import {
   TOTAL_HANDCRAFTED_POSTERS,
   type ChromaPosterLevel,
   type MirrorMode,
-  type StampShapeId,
   type StampTool,
 } from './game/levels';
-import { getRisoPaletteForLevel, RISO_PALETTES } from './game/palettes';
+import { getRisoPaletteForLevel, RISO_PALETTES, rewardPalettes } from './game/palettes';
 import {
-  getTodayKey,
   getTotalStars,
+  chapterProgress,
   loadSave,
   persistSave,
-  recordDailyWin,
-  recordPosterWin,
+  recordWin,
+  covers,
+  seasonArt,
   recordRushScore,
   type SaveData,
 } from './game/storage';
 import {
-  canAccessOnlineFeature,
+  isAdsRemoved,
+  openPrivacyOptions,
   initAds,
   maybeShowInterstitialAfterLevel,
   setAdsMuted,
@@ -35,6 +55,7 @@ import {
 } from './services/ads';
 import {
   isSoundEnabled,
+  playPosterComplete,
   playRushTick,
   playStarChime,
   playUiTap,
@@ -96,8 +117,14 @@ const sheetTitleEl = document.getElementById('sheet-title') as HTMLElement;
 const sheetBodyEl = document.getElementById('sheet-body') as HTMLElement;
 const btnSheetClose = document.getElementById('btn-sheet-close') as HTMLButtonElement;
 
-let save: SaveData = loadSave();
-let activeLevel: ChromaPosterLevel = getChromaPosterLevel(save.currentLevel, save.themeId);
+const save: SaveData = loadSave();
+let activeLevel: ChromaPosterLevel = save.started
+  ? getChromaPosterLevel(save.currentLevel, save.themeId)
+  : illustration(0, save.themeId, true);
+let adPending = 0;
+let rushWeek = currentRushWeek();
+let lastDay = getTodayKey();
+let requestingHint = false;
 let outOfPressesModal = false;
 let rushCompleteModal = false;
 
@@ -116,11 +143,16 @@ let starTimerIds: number[] = [];
 let lastModalStars = 0;
 
 // Sandbox shape cycling
-const SANDBOX_SHAPES: StampShapeId[] = ['block2', 'bar3', 'L4', 'T4', 'plus', 'diag3', 'frame', 'single'];
 let sandboxMirrorIdx = 0;
-let sandboxShapeIdx = 0;
-
-void initAds().then(() => setAdsMuted(!isSoundEnabled()));
+let refreshShopSheet: (() => void) | undefined;
+const shopReady = setupShop(() => {
+  updateNavState();
+  refreshShopSheet?.();
+}).catch(() => {});
+// Give returning players a chance to restore their ad-free upgrade before requesting ads.
+void Promise.race([shopReady, new Promise<void>((resolve) => setTimeout(resolve, 4000))])
+  .then(initAds)
+  .then(() => setAdsMuted(!isSoundEnabled()));
 
 function renderInkPips(maxPresses: number, pressesLeft: number): void {
   inkPipsEl.innerHTML = '';
@@ -205,7 +237,10 @@ function drawStampMiniCanvas(
   }
 }
 
-function getFtueDomTargets(selectedIdx: number, rot: 0 | 1 | 2 | 3): { pulseToolIdx: number | null; pulseRotate: boolean; pulseUndo: boolean } {
+function getFtueDomTargets(
+  selectedIdx: number,
+  rot: 0 | 1 | 2 | 3
+): { pulseToolIdx: number | null; pulseRotate: boolean; pulseUndo: boolean } {
   const guide = engine.getFtueGuidance();
   if (!guide.active) {
     return { pulseToolIdx: null, pulseRotate: false, pulseUndo: false };
@@ -216,7 +251,7 @@ function getFtueDomTargets(selectedIdx: number, rot: 0 | 1 | 2 | 3): { pulseTool
   if (selectedIdx !== guide.step.toolIndex) {
     return { pulseToolIdx: guide.step.toolIndex, pulseRotate: false, pulseUndo: false };
   }
-  if (activeLevel.levelNumber === 2 && guide.stepIndex === 1 && rot % 2 !== guide.step.rot % 2) {
+  if (activeLevel.levelNumber === 2 && rot % 2 !== guide.step.rot % 2) {
     return { pulseToolIdx: null, pulseRotate: true, pulseUndo: false };
   }
   return { pulseToolIdx: null, pulseRotate: false, pulseUndo: false };
@@ -224,10 +259,13 @@ function getFtueDomTargets(selectedIdx: number, rot: 0 | 1 | 2 | 3): { pulseTool
 
 function renderStampTray(selectedIdx: number, rot: 0 | 1 | 2 | 3): void {
   const { pulseToolIdx, pulseRotate, pulseUndo } = getFtueDomTargets(selectedIdx, rot);
+  stampTrayEl.classList.toggle('compact', activeLevel.tools.length === 6);
   stampTrayEl.innerHTML = '';
   activeLevel.tools.forEach((tool, idx) => {
     const btn = document.createElement('button');
     btn.className = `stamp-card${idx === selectedIdx ? ' selected' : ''}${idx === pulseToolIdx ? ' ftue-pulse' : ''}`;
+    btn.disabled = engine.spent(idx);
+    btn.setAttribute('aria-pressed', String(idx === selectedIdx));
     btn.title = idx === selectedIdx ? 'Tap again to rotate 90°' : `Select ${tool.label}`;
 
     const mini = document.createElement('canvas');
@@ -236,7 +274,7 @@ function renderStampTray(selectedIdx: number, rot: 0 | 1 | 2 | 3): void {
 
     const lbl = document.createElement('span');
     lbl.className = 'stamp-label';
-    lbl.textContent = tool.label;
+    lbl.textContent = tool.label + (btn.disabled ? ' ✓' : '');
 
     btn.append(mini, lbl);
     btn.addEventListener('click', () => {
@@ -244,6 +282,10 @@ function renderStampTray(selectedIdx: number, rot: 0 | 1 | 2 | 3): void {
     });
     stampTrayEl.appendChild(btn);
   });
+  const selected = stampTrayEl.children[selectedIdx] as HTMLElement;
+  if (selected)
+    stampTrayEl.scrollLeft =
+      selected.offsetLeft - stampTrayEl.offsetLeft - (stampTrayEl.clientWidth - selected.clientWidth) / 2;
   rotDegEl.textContent = `${rot * 90}°`;
   btnRotate.classList.toggle('ftue-pulse', pulseRotate);
   btnUndo.classList.toggle('ftue-pulse', pulseUndo);
@@ -275,13 +317,24 @@ function finishPressRush(): void {
   engine.freezeBoard();
   rushCompleteModal = true;
   outOfPressesModal = false;
-  save = recordRushScore(save, rushScore);
+  const prev = save.weeklyScores[rushWeek] ?? 0;
+  recordRushScore(save, rushScore, rushWeek, getTodayKey());
+  el('reward').replaceChildren(
+    node(
+      'p',
+      prev < 1200 && rushScore >= 1200
+        ? 'Lightning cover earned!'
+        : 'Weekly best ' + save.weeklyScores[rushWeek]
+    ),
+    button('Weekly Rush', openRush),
+    button('Sketchbook', openNotebook)
+  );
   const stars = rushClearedCount >= 8 ? 3 : rushClearedCount >= 4 ? 2 : 1;
 
   victoryKickerEl.textContent = '⚡ PRESS RUSH COMPLETE';
   victoryTitleEl.textContent = `${rushScore.toLocaleString()} PTS`;
   victoryStatsEl.textContent = `${rushClearedCount} Prints · Max x${rushMaxCombo} · Best ${save.bestRushScore.toLocaleString()}`;
-  btnReplay.textContent = 'POSTERS';
+  btnReplay.textContent = 'Pages';
   btnNext.textContent = 'RUSH AGAIN ⚡';
   victoryOverlayEl.classList.remove('hidden');
   animateStars(stars, true);
@@ -291,6 +344,7 @@ function startPressRush(): void {
   stopRushTimer();
   rushActive = true;
   rushCompleteModal = false;
+  rushWeek = currentRushWeek();
   rushTimeLeft = 60;
   lastWholeSec = 60;
   rushScore = 0;
@@ -300,7 +354,7 @@ function startPressRush(): void {
   rushStageIndex = 0;
   updateRushHud();
 
-  loadPoster(getPressRushPoster(0, save.themeId));
+  loadPoster(getPressRushPoster(0, save.themeId, dayNumber(rushWeek)));
 
   rushLastTickMs = performance.now();
   rushTimerId = window.setInterval(() => {
@@ -348,10 +402,13 @@ function animateStars(count: number, visible = true): void {
   const els = Array.from(victoryStarsEl.querySelectorAll<HTMLElement>('.star'));
   els.forEach((el) => el.classList.remove('earned'));
   for (let i = 0; i < count; i++) {
-    const id = window.setTimeout(() => {
-      els[i]?.classList.add('earned');
-      playStarChime(i);
-    }, 160 + i * 160);
+    const id = window.setTimeout(
+      () => {
+        els[i]?.classList.add('earned');
+        playStarChime(i);
+      },
+      160 + i * 160
+    );
     starTimerIds.push(id);
   }
 }
@@ -367,11 +424,15 @@ function updateNavState(): void {
   btnSandbox.classList.toggle('active', isSandbox);
 
   const todayDone = save.dailyCompletedDates.includes(getTodayKey());
-  dailyBtnLabel.textContent = todayDone ? 'DAILY ✓' : 'DAILY';
+  dailyBtnLabel.textContent = todayDone ? 'Daily ✓' : 'Daily';
   rushBarEl.classList.toggle('hidden', !isRush);
   sandboxBarEl.classList.toggle('hidden', !isSandbox);
   targetStripEl.classList.toggle('hidden', isSandbox);
-  btnHint.disabled = isSandbox || isRush;
+  btnHint.disabled = isSandbox || isRush || requestingHint;
+  btnHint.textContent =
+    save.usedHint === getTodayKey() && !isAdsRemoved() && Capacitor.isNativePlatform() ? '▶ Hint' : '◎ Hint';
+  el('app').classList.toggle('hook', activeLevel.illustration === 0);
+  ribbon(save, activeLevel);
 }
 
 const engine = new ChromaPressEngine(canvas, {
@@ -385,6 +446,22 @@ const engine = new ChromaPressEngine(canvas, {
       renderInkPips(activeLevel.maxPresses, pressesLeft);
     }
     renderStampTray(selectedToolIndex, rotation);
+    const tool = activeLevel.tools[selectedToolIndex];
+    const prompt =
+      activeLevel.illustration === 0 && selectedToolIndex === 2 && rotation === 0
+        ? 'Tap the page to place the blue T.'
+        : 'Tap or drag to stamp. Tap a tool twice to turn.';
+    el('instruction').textContent = activeLevel.isSandbox
+      ? 'Create a print, then invite a friend.'
+      : matchPct === 100
+        ? 'A perfect match!'
+        : !pressesLeft
+          ? 'Try lifting a stamp.'
+          : activeLevel.illustration !== undefined
+            ? prompt
+            : tool.ink === INK_TAPE
+              ? 'Tape shields paper for one stamp.'
+              : 'Tap the goal to peek. Drag to preview.';
   },
   onPosterCleared(presses) {
     if (activeLevel.isRush) {
@@ -401,7 +478,7 @@ const engine = new ChromaPressEngine(canvas, {
       rushMaxCombo = Math.max(rushMaxCombo, rushCombo);
       updateRushHud();
       rushStageIndex += 1;
-      loadPoster(getPressRushPoster(rushStageIndex, save.themeId));
+      loadPoster(getPressRushPoster(rushStageIndex, save.themeId, dayNumber(rushWeek)));
       statusPillEl.textContent = `⚡ +${pts} PTS · +${timeAdd}s · x${rushCombo} COMBO!`;
       return;
     }
@@ -410,22 +487,123 @@ const engine = new ChromaPressEngine(canvas, {
     rushCompleteModal = false;
 
     const stars = computeStars(presses, activeLevel.parPresses);
-    if (activeLevel.isDaily && activeLevel.dailyDateKey) {
-      save = recordDailyWin(save, activeLevel.dailyDateKey);
-      victoryKickerEl.textContent = 'DAILY PROOF APPROVED';
-    } else {
-      save = recordPosterWin(save, activeLevel.levelNumber, presses, stars);
-      victoryKickerEl.textContent = `PRINT ${String(activeLevel.levelNumber).padStart(2, '0')} APPROVED`;
-      void maybeShowInterstitialAfterLevel(activeLevel.levelNumber);
+    const level = activeLevel;
+    const today = getTodayKey();
+    const first = campaign(level) && !save.records[level.levelNumber];
+    const firstDaily =
+      level.isDaily && level.dailyDateKey && !save.dailyCompletedDates.includes(level.dailyDateKey);
+    const before = covers(save);
+    save.started = true;
+    recordWin(save, level, presses, stars, today);
+    const unlocked = covers(save).filter((c) => !before.some((old) => old.id === c.id));
+    victoryKickerEl.textContent = level.challenge
+      ? 'Challenge complete'
+      : level.isDaily
+        ? 'Daily complete'
+        : 'Print complete';
+    victoryTitleEl.textContent = level.illustration === 0 ? 'Blue + yellow = green!' : level.title;
+    victoryStatsEl.textContent =
+      presses + ' stamps · Par ' + level.parPresses + ' · ' + save.streak + ' day streak';
+    const reward = el('reward');
+    reward.replaceChildren(sticker(level.target.join('')));
+    const chapter = campaign(level) ? chapterFor(level.levelNumber) : undefined;
+    const finale = chapter && level.levelNumber % PAGES_PER_CHAPTER === 0;
+    if (
+      first &&
+      chapter &&
+      chapterProgress(save, Math.floor((level.levelNumber - 1) / PAGES_PER_CHAPTER)) === PAGES_PER_CHAPTER
+    ) {
+      victoryKickerEl.textContent =
+        level.levelNumber === TOTAL_HANDCRAFTED_POSTERS ? 'Campaign complete' : 'Chapter complete';
+      reward.append(
+        sticker(chapter.badge),
+        node('p', chapter.name + ' sticker earned! Pin it in your sketchbook.')
+      );
     }
-
-    victoryTitleEl.textContent = activeLevel.title;
-    victoryStatsEl.textContent = `${presses} Stamp${presses === 1 ? '' : 's'} (Par ${activeLevel.parPresses})`;
-    btnReplay.textContent = 'REDO PAGE';
-    btnNext.textContent = 'TURN PAGE →';
+    if (finale) {
+      const nextChapter = chapterFor(level.levelNumber + 1);
+      reward.append(
+        node(
+          'p',
+          nextChapter
+            ? 'Up next · ' + nextChapter.name
+            : 'Endless play is open. New puzzles start on the next page.'
+        )
+      );
+    }
+    for (const c of unlocked) {
+      if (c.id.startsWith('book')) reward.append(node('p', 'New crayons available in the Crayon Box.'));
+      reward.append(
+        coverCard(c),
+        button(
+          'Use ' + c.name,
+          () => {
+            save.cover = c.id;
+            persistSave(save);
+            ribbon(save, level);
+            openNotebook();
+          },
+          'gold'
+        )
+      );
+    }
+    if (level.isDaily) {
+      const count = weeklyDates(save.dailyCompletedDates, today).length;
+      const tomorrow = dailyPage(moveDay(today, 1), save.themeId);
+      const month = (level.dailyDateKey ?? today).slice(0, 7);
+      const seasonal = seasonArt(month);
+      const days = save.dailyCompletedDates.filter((d) => d.startsWith(month)).length;
+      if (firstDaily && days <= 6) {
+        reward.append(
+          sticker(seasonal.art[days - 1]),
+          node('p', seasonal.name + ' sticker ' + days + ' of 6 earned!')
+        );
+      }
+      const nextPrint =
+        tomorrow.illustration !== undefined
+          ? tomorrow.title
+          : tomorrow.mirror === 'horizontal'
+            ? 'Horizontal fold'
+            : tomorrow.mirror === 'vertical'
+              ? 'Vertical fold'
+              : tomorrow.tools.some((t) => t.ink === INK_BLEACH)
+                ? 'Eraser puzzle'
+                : 'Color mixing';
+      reward.append(node('p', count + ' Daily wins this week. Tomorrow · ' + nextPrint));
+    } else if (level.illustration === 0 && !save.pictures.includes(1) && !save.pictures.includes(2)) {
+      reward.append(
+        node(
+          'p',
+          'Your flower is in Pocket Garden. Solve a Daily on any 3 days this week to earn the Meadow cover.'
+        )
+      );
+    }
+    if (first && level.levelNumber % 5 === 0) {
+      const id = mysteryFor(level.levelNumber);
+      reward.append(button('Open mystery print ✦', () => loadPoster(illustration(id, save.themeId)), 'gold'));
+    }
+    const options = node('div', '', 'group');
+    options.append(button('Sketchbook', openNotebook));
+    if (level.illustration === undefined || level.illustration < freeBooks * 3) {
+      options.append(button('Invite a friend ↗', () => openInvite(puzzleCode(level), presses)));
+    }
+    if (!level.isDaily && !save.dailyCompletedDates.includes(today)) {
+      options.append(button('Play Daily', () => loadPoster(dailyPage(today, save.themeId))));
+    }
+    if (level.challenge) appendStoreLinks(options);
+    reward.append(options);
+    btnReplay.textContent = 'Replay';
+    btnNext.textContent = finale
+      ? level.levelNumber === TOTAL_HANDCRAFTED_POSTERS
+        ? 'Endless →'
+        : 'Next chapter →'
+      : campaign(level)
+        ? 'Turn page →'
+        : 'Continue →';
     victoryOverlayEl.classList.remove('hidden');
     animateStars(stars, true);
     updateNavState();
+    adPending = first ? level.levelNumber : 0;
   },
   onOutOfPresses() {
     if (activeLevel.isRush) {
@@ -434,17 +612,18 @@ const engine = new ChromaPressEngine(canvas, {
       rushTimeLeft = Math.max(0.5, rushTimeLeft - 2);
       updateRushHud();
       rushStageIndex += 1;
-      loadPoster(getPressRushPoster(rushStageIndex, save.themeId));
+      loadPoster(getPressRushPoster(rushStageIndex, save.themeId, dayNumber(rushWeek)));
       statusPillEl.textContent = 'Combo reset · Next Rush print!';
       return;
     }
+    el('reward').replaceChildren(button('Free rescue hint', () => rescue(true), 'gold'));
     outOfPressesModal = true;
     rushCompleteModal = false;
     victoryKickerEl.textContent = 'OUT OF PRESSES';
     animateStars(0, false);
-    victoryTitleEl.textContent = 'Try a Fresh Sheet!';
-    victoryStatsEl.textContent = 'Tip: Tap PEEK on the target card, or ↶ UNDO anytime';
-    btnReplay.textContent = 'GALLERY';
+    victoryTitleEl.textContent = 'One more try?';
+    victoryStatsEl.textContent = 'Undo the last stamp or get a free hint from a safe position.';
+    btnReplay.textContent = '↶ Undo';
     btnNext.textContent = 'FRESH PAPER ↺';
     victoryOverlayEl.classList.remove('hidden');
   },
@@ -458,8 +637,10 @@ function loadPoster(level: ChromaPosterLevel, turnPage = true): void {
     stopRushTimer();
   }
   activeLevel = level;
-  if (!level.isDaily && !level.isSandbox && !level.isRush) {
-    save = { ...save, currentLevel: level.levelNumber };
+  adPending = 0;
+  if (campaign(level)) {
+    save.started = true;
+    save.currentLevel = level.levelNumber;
     persistSave(save);
   }
 
@@ -469,13 +650,17 @@ function loadPoster(level: ChromaPosterLevel, turnPage = true): void {
       ? 'DOODLE'
       : level.isDaily
         ? 'DAILY'
-        : `PAGE ${String(level.levelNumber).padStart(2, '0')}`;
+        : level.challenge
+          ? 'FRIEND'
+          : level.illustration !== undefined
+            ? 'ILLUSTRATED'
+            : `PAGE ${String(level.levelNumber).padStart(2, '0')}`;
   levelSubtitleEl.textContent = level.title;
   statusPillEl.textContent = level.hintText;
 
   engine.setShowGhostOverlay(false);
   btnPeekTarget.classList.remove('peeking');
-  peekLabelEl.textContent = 'PEEK';
+  peekLabelEl.textContent = 'GOAL';
 
   victoryOverlayEl.classList.add('hidden');
   closeSheet();
@@ -487,11 +672,16 @@ function loadPoster(level: ChromaPosterLevel, turnPage = true): void {
 }
 
 function openSheet(title: string): void {
+  refreshShopSheet = undefined;
+  sheetBodyEl.scrollTop = 0;
+  victoryOverlayEl.inert = true;
   sheetTitleEl.textContent = title;
   sheetOverlayEl.classList.remove('hidden');
 }
 
 function closeSheet(): void {
+  refreshShopSheet = undefined;
+  victoryOverlayEl.inert = false;
   sheetOverlayEl.classList.add('hidden');
   if (rushActive) {
     rushLastTickMs = performance.now();
@@ -508,78 +698,53 @@ function closeSheet(): void {
 function openGalleryMap(): void {
   playUiTap();
   triggerUiTap();
-  openSheet(`Notebook Pages · ★ ${getTotalStars(save)}`);
+  openSheet(`Chapters · ★ ${getTotalStars(save)}`);
+  chapterMap(sheetBodyEl, save, loadPoster);
+}
 
-  const count = Math.max(TOTAL_HANDCRAFTED_POSTERS, save.highestUnlocked + 2);
-  const chapterNames = [
-    'CMY BASICS',
-    'STENCIL STUDIO',
-    'MASTER PRESS',
-    'BAUHAUS LAB',
-    'KYOTO EDITION',
-    'OFFSET ARCHIVE',
-    'HALFTONE FOLIO',
-    'MONOGRAPH SERIES',
-  ];
-  const chapterCss = ['ch-1', 'ch-2', 'ch-3', 'ch-4'];
-  const totalChapters = Math.ceil(count / 10);
-
-  sheetBodyEl.innerHTML = '';
-
-  for (let c = 0; c < totalChapters; c++) {
-    const start = c * 10 + 1;
-    const end = Math.min(count, (c + 1) * 10);
-
-    const section = document.createElement('div');
-    section.className = 'chapter-section';
-
-    const header = document.createElement('div');
-    header.className = `chapter-header ${chapterCss[c % chapterCss.length]}`;
-    header.innerHTML = `<span>CH ${String(c + 1).padStart(2, '0')} · ${chapterNames[c % chapterNames.length]}</span><span>${String(start).padStart(2, '0')}–${String(end).padStart(2, '0')}</span>`;
-
-    const grid = document.createElement('div');
-    grid.className = 'level-grid';
-
-    for (let n = start; n <= end; n++) {
-      const unlocked = n <= save.highestUnlocked;
-      const rec = save.records[n];
-      const isCurrent =
-        !activeLevel.isDaily && !activeLevel.isSandbox && !activeLevel.isRush && activeLevel.levelNumber === n;
-
-      const tile = document.createElement('button');
-      tile.className = `level-tile${isCurrent ? ' current' : ''}${unlocked ? '' : ' locked'}`;
-      tile.disabled = !unlocked;
-
-      const num = document.createElement('span');
-      num.className = 'level-tile-num';
-      num.textContent = unlocked ? String(n).padStart(2, '0') : '🔒';
-
-      const stars = document.createElement('span');
-      stars.className = 'level-tile-stars';
-      stars.textContent = rec ? '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars) : unlocked ? '☆☆☆' : '';
-
-      const meta = document.createElement('span');
-      meta.className = 'level-tile-meta';
-      meta.textContent = rec
-        ? `${rec.bestPresses} press${rec.bestPresses === 1 ? '' : 'es'}`
-        : unlocked
-          ? 'PRINT'
-          : 'LOCKED';
-
-      tile.append(num, stars, meta);
-      if (unlocked) {
-        tile.addEventListener('click', () => {
-          playUiTap();
-          triggerUiTap();
-          loadPoster(getChromaPosterLevel(n, save.themeId));
-        });
-      }
-      grid.appendChild(tile);
-    }
-
-    section.append(header, grid);
-    sheetBodyEl.appendChild(section);
+function soundCheck() {
+  const section = node('div', '', 'sound-check');
+  if (!window.AudioContext && !('webkitAudioContext' in window)) {
+    section.append(node('p', 'Web Audio is unavailable in this browser.'));
+    return section;
   }
+  const actions = node('div', '', 'group');
+  const test = button(isSoundEnabled() ? 'Test sound' : 'Enable SFX to test', playPosterComplete);
+  test.disabled = !isSoundEnabled();
+  actions.append(test);
+  section.append(actions);
+
+  // Keep the device's normal audio policy unless the player explicitly asks to use media playback.
+  const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+  const appleMobile =
+    /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (appleMobile && !Capacitor.isNativePlatform()) {
+    const note = node('p', 'If sound is missing, turn off Silent Mode and check your media volume.');
+    section.append(note);
+    if (session && ['auto', 'ambient', 'playback'].includes(session.type)) {
+      const label = () => 'Play in Silent Mode · ' + (session.type === 'playback' ? 'On' : 'Off');
+      const route = button(label(), () => {
+        const next = session.type === 'playback' ? 'auto' : 'playback';
+        try {
+          session.type = next;
+          if (session.type !== next) throw Error('Audio mode unavailable');
+          route.textContent = label();
+          route.setAttribute('aria-pressed', String(next === 'playback'));
+          resumeGameAudio();
+          if (isSoundEnabled()) playPosterComplete();
+        } catch {
+          route.remove();
+          note.textContent = 'This browser needs Silent Mode off. Check your media volume and try again.';
+        }
+      });
+      route.setAttribute('aria-pressed', String(session.type === 'playback'));
+      actions.append(route);
+      note.textContent =
+        'Playing in Silent Mode uses media volume and may pause other audio. This setting resets on reload.';
+    }
+  }
+  return section;
 }
 
 function openStudioDrawer(): void {
@@ -640,11 +805,13 @@ function openStudioDrawer(): void {
 
   const options = [
     { id: 'auto', name: 'Auto (Print Cycle)', swatches: ['#00a6e6', '#ff2e85', '#ffd200', '#00b86b'] },
-    ...RISO_PALETTES.map((p) => ({
-      id: p.id,
-      name: p.name,
-      swatches: [p.mixes[1], p.mixes[2], p.mixes[4], p.mixes[5]],
-    })),
+    ...[...RISO_PALETTES, ...rewardPalettes.filter((p) => covers(save).some((c) => c.id === p.id))].map(
+      (p) => ({
+        id: p.id,
+        name: p.name,
+        swatches: [p.mixes[1], p.mixes[2], p.mixes[4], p.mixes[5]],
+      })
+    ),
   ];
 
   options.forEach((opt) => {
@@ -667,7 +834,7 @@ function openStudioDrawer(): void {
     row.addEventListener('click', () => {
       playUiTap();
       triggerUiTap();
-      save = { ...save, themeId: opt.id };
+      save.themeId = opt.id;
       persistSave(save);
       const nextPal = getRisoPaletteForLevel(activeLevel.levelNumber || 1, opt.id);
       activeLevel = { ...activeLevel, palette: nextPal };
@@ -680,21 +847,305 @@ function openStudioDrawer(): void {
     list.appendChild(row);
   });
 
-  sheetBodyEl.append(audioHeader, toggles, inkHeader, list);
+  const shortcuts = node('div', '', 'group');
+  shortcuts.append(
+    button('Sketchbook', openNotebook),
+    button('Enter invite', enterInvite),
+    button('Weekly Rush', openRush)
+  );
+  sheetBodyEl.append(shortcuts);
+  showStore();
+  sheetBodyEl.append(audioHeader, toggles, soundCheck(), inkHeader, list);
+  if (Capacitor.isNativePlatform())
+    sheetBodyEl.append(
+      node('h4', 'Privacy'),
+      button('Ad privacy options', () => void openPrivacyOptions())
+    );
+}
+
+function campaign(level: ChromaPosterLevel) {
+  return (
+    !level.isDaily &&
+    !level.isRush &&
+    !level.isSandbox &&
+    level.illustration === undefined &&
+    !level.challenge
+  );
+}
+function openNotebook() {
+  openSheet('My sketchbook');
+  let premium: boolean | undefined;
+  refreshShopSheet = () => {
+    if (premium === ownsBooks()) return;
+    const top = sheetBodyEl.scrollTop;
+    premium = ownsBooks();
+    sheetBodyEl.replaceChildren();
+    notebook(
+      sheetBodyEl,
+      save,
+      premium,
+      loadPoster,
+      openNotebook,
+      enterInvite,
+      openStudioDrawer,
+      openRush,
+      previewBooks
+    );
+    sheetBodyEl.scrollTop = top;
+  };
+  refreshShopSheet();
+  ribbon(save, activeLevel);
+}
+function enterInvite() {
+  openSheet('Play a friend’s print');
+  const input = document.createElement('input');
+  input.placeholder = 'Paste an invite or WB1 code';
+  input.maxLength = 2048;
+  const error = node('p');
+  const play = button(
+    'Play challenge',
+    () => {
+      try {
+        loadPoster(readChallenge(input.value, save.themeId));
+      } catch {
+        error.textContent = 'This invite is incomplete or invalid.';
+      }
+    },
+    'gold'
+  );
+  sheetBodyEl.replaceChildren(input, play, error);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') play.click();
+  });
+  input.focus();
+}
+function openInvite(code: string, presses: number) {
+  openSheet('Invite a friend');
+  const level = readChallenge(code, save.themeId);
+  const caption =
+    level.illustration === 0
+      ? 'I made green in 3 stamps. Can you?'
+      : `Can you match my Waxbook print in ${presses} stamps?`;
+  const message = inviteText(code, caption);
+  const preview = document.createElement('textarea');
+  preview.readOnly = true;
+  preview.rows = 3;
+  preview.value = message;
+  preview.onclick = () => preview.select();
+  const notice = node('p');
+  const actions = node('div', '', 'group');
+  actions.append(
+    button(
+      'Share',
+      async () => {
+        try {
+          await invite(message);
+          notice.textContent = 'Invite ready.';
+        } catch (e) {
+          if ((e as Error).name !== 'AbortError') {
+            preview.select();
+            notice.textContent = 'Copy the selected invite.';
+          }
+        }
+      },
+      'gold'
+    ),
+    button('Copy', async () => {
+      try {
+        await navigator.clipboard.writeText(message);
+        notice.textContent = 'Copied!';
+      } catch {
+        preview.select();
+        notice.textContent = 'Copy the selected invite.';
+      }
+    }),
+    button('Try it', () => loadPoster(level))
+  );
+  sheetBodyEl.replaceChildren(
+    sticker(level.target.join('')),
+    node('p', 'Your friend sees the goal and stamps. Your moves stay hidden during play.'),
+    preview,
+    actions,
+    notice
+  );
+}
+function openRush() {
+  const week = currentRushWeek();
+  openSheet('Weekly Rush');
+  const best = save.weeklyScores[week] ?? 0;
+  const ranks = node('div');
+  const actions = node('div', '', 'group');
+  actions.append(button('Start Rush', startPressRush, 'gold'));
+  sheetBodyEl.replaceChildren(
+    node(
+      'p',
+      '60 seconds. Everyone gets the same sequence this week. Clear prints to earn extra time. Reach 1,200 points to earn Lightning.'
+    ),
+    node('h4', 'Weekly best ' + best + ' · All time ' + save.bestRushScore),
+    actions,
+    ranks
+  );
+  showRushRankings(ranks, actions, week, best, openRush);
+}
+function appendStoreLinks(container: HTMLElement) {
+  for (const [name, url] of stores) {
+    const link = document.createElement('a');
+    link.className = 'paper-btn';
+    link.textContent = name;
+    link.href = url;
+    container.append(link);
+  }
+}
+
+function showStore() {
+  const section = node('section', '', 'store');
+  sheetBodyEl.append(section);
+  section.append(node('h4', 'Notebook extras'));
+  const openBooks = () => {
+    openNotebook();
+    el('premium-books').scrollIntoView({ block: 'start' });
+  };
+  if (!storeEnabled) {
+    const actions = node('div', '', 'group');
+    const details = node('div');
+    details.id = 'remove-ads-info';
+    details.hidden = true;
+    details.append(
+      node(
+        'p',
+        'In the iOS and Android apps, one purchase removes ads and gives you unlimited hints. You can also claim the Sunshine cover without watching an ad.'
+      )
+    );
+    if (stores.length) {
+      const links = node('div', '', 'group');
+      appendStoreLinks(links);
+      details.append(links);
+    }
+    const removeAds = button('Remove ads', () => {
+      details.hidden = !details.hidden;
+      removeAds.setAttribute('aria-expanded', String(!details.hidden));
+    });
+    removeAds.setAttribute('aria-controls', details.id);
+    removeAds.setAttribute('aria-expanded', 'false');
+    const info = node('span', ' ⓘ');
+    info.setAttribute('aria-hidden', 'true');
+    removeAds.append(info);
+    actions.append(
+      button(previewBooks ? 'Play premium books' : 'Preview premium books', openBooks),
+      removeAds
+    );
+    section.append(
+      node(
+        'p',
+        previewBooks
+          ? 'Paper Lanterns and Winter Walk are free to preview here.'
+          : 'Paper Lanterns and Winter Walk are available as a one-time purchase in the iOS and Android apps.'
+      ),
+      node('p', 'This browser game is already ad-free.'),
+      actions,
+      details
+    );
+    return;
+  }
+  const products = node('div', '', 'group');
+  const result = node('p');
+  result.setAttribute('role', 'status');
+  section.append(node('p', 'One-time purchases'), products, result);
+  const bonus = button('', async () => {
+    bonus.disabled = true;
+    const granted = await showRewarded();
+    if (granted) {
+      if (!save.extras.includes('sunshine')) save.extras.push('sunshine');
+      save.cover = 'sunshine';
+      persistSave(save);
+      ribbon(save, activeLevel);
+      bonus.textContent = 'Sunshine equipped';
+    } else {
+      bonus.disabled = false;
+      bonus.textContent = 'Ad unavailable · Retry';
+    }
+  });
+  if (!save.extras.includes('sunshine')) section.append(bonus);
+  let catalog: Offer[] | undefined;
+  let awaitingPayment: ProductId | undefined;
+  const purchase = async (id?: ProductId) => {
+    awaitingPayment = undefined;
+    result.textContent = id ? 'Waiting for the store…' : 'Checking purchases…';
+    try {
+      const status = await buy(id);
+      if (status === 'cancelled') result.textContent = 'Purchase cancelled.';
+      else if (status === 'pending') {
+        awaitingPayment = id;
+        result.textContent = 'Waiting for payment confirmation.';
+      } else if (id) result.textContent = id === 'no_ads' ? 'Ads removed.' : 'Both books unlocked!';
+      else
+        result.textContent =
+          ownsBooks() || isAdsRemoved() ? 'Purchases restored.' : 'No completed purchases found.';
+    } catch {
+      result.textContent = id
+        ? 'Could not confirm the purchase. Try Restore purchases.'
+        : 'Could not restore purchases. Check your connection and try again.';
+    }
+  };
+  const render = () => {
+    const busy = checkoutBusy();
+    products.replaceChildren();
+    if (!bonus.disabled)
+      bonus.textContent = isAdsRemoved() ? 'Claim Sunshine cover' : 'Watch an ad for Sunshine';
+    for (const id of ['premium_books', 'no_ads'] as const) {
+      const books = id === 'premium_books';
+      const name = books ? 'Paper Lanterns + Winter Walk' : 'Remove ads';
+      const owned = books ? ownsBooks() : isAdsRemoved();
+      const price = catalog?.find((item) => item.id === id)?.price;
+      if (owned) {
+        products.append(books ? button('Play premium books', openBooks, 'gold') : node('span', '✓ Ad-free'));
+      } else {
+        const state = isPending(id) ? 'Pending' : (price ?? (catalog ? 'Unavailable' : 'Loading…'));
+        const item = button(name + ' · ' + state, () => void purchase(id), books ? 'gold' : '');
+        item.disabled = busy || !price || isPending(id);
+        products.append(item);
+      }
+    }
+    const restore = button('Restore purchases', () => void purchase());
+    restore.disabled = busy;
+    products.append(restore);
+    if (awaitingPayment && !isPending(awaitingPayment)) {
+      result.textContent = '';
+      awaitingPayment = undefined;
+    }
+  };
+  refreshShopSheet = render;
+  render();
+  void offers()
+    .catch(() => [])
+    .then((items) => {
+      catalog = items;
+      render();
+    });
+}
+function rescue(hint: boolean) {
+  outOfPressesModal = false;
+  victoryOverlayEl.classList.add('hidden');
+  engine.undo();
+  if (hint) useHint();
+}
+function useHint() {
+  const before = engine.getCurrentState().presses;
+  if (!engine.triggerHint()) return false;
+  el('instruction').textContent =
+    (engine.getCurrentState().presses < before ? 'Rewound to a safe spot. ' : '') +
+    'Stamp the outlined shape.';
+  return true;
 }
 
 // Event bindings
 btnStudioMenu.addEventListener('click', openStudioDrawer);
 btnLevelHeader.addEventListener('click', openGalleryMap);
-btnLevels.addEventListener('click', () => {
-  if (activeLevel.isDaily || activeLevel.isSandbox || activeLevel.isRush) {
-    loadPoster(getChromaPosterLevel(save.currentLevel, save.themeId));
-  } else {
-    openGalleryMap();
-  }
-});
+btnLevels.addEventListener('click', openGalleryMap);
 
-btnUndo.addEventListener('click', () => engine.undo());
+btnUndo.addEventListener('click', () => {
+  engine.undo();
+});
 
 btnReset.addEventListener('click', () => {
   unlockAudio();
@@ -704,7 +1155,7 @@ btnReset.addEventListener('click', () => {
     engine.clearSandboxSheet();
     return;
   }
-  loadPoster(activeLevel);
+  loadPoster({ ...activeLevel, intro: false });
 });
 
 btnRotate.addEventListener('click', () => engine.rotateSelected());
@@ -716,41 +1167,42 @@ btnPeekTarget.addEventListener('click', () => {
   const next = !engine.isGhostOverlayActive();
   engine.setShowGhostOverlay(next);
   btnPeekTarget.classList.toggle('peeking', next);
-  peekLabelEl.textContent = next ? 'ON' : 'PEEK';
+  peekLabelEl.textContent = next ? 'ON' : 'GOAL';
 });
 
 btnHint.addEventListener('click', async () => {
-  if (btnHint.disabled) return;
+  if (btnHint.disabled || requestingHint) return;
   unlockAudio();
   triggerUiTap();
-  if (!canAccessOnlineFeature()) {
-    statusPillEl.textContent = 'Connect to internet to unlock Studio Hints';
+  const today = getTodayKey();
+  const free = save.usedHint !== today || isAdsRemoved() || !Capacitor.isNativePlatform();
+  if (
+    !free &&
+    !window.confirm('Watch a rewarded ad for an extra hint? You can always peek at the goal for free.')
+  )
     return;
-  }
-  const reqLevel = activeLevel;
-  const reqGen = engine.getGeneration();
-  const granted = await showRewarded();
-  if (activeLevel !== reqLevel || engine.getGeneration() !== reqGen || activeLevel.isRush || activeLevel.isSandbox) {
-    return;
-  }
-  if (granted) {
-    engine.triggerHint();
-    statusPillEl.textContent = 'Hint active — stamp inside the pulsing gold frame!';
-  } else {
-    statusPillEl.textContent = 'Hint ad unavailable right now — try again in a moment';
+  const generation = engine.getGeneration();
+  requestingHint = true;
+  btnHint.disabled = true;
+  try {
+    if (!free) {
+      const granted = await showRewarded();
+      if (generation !== engine.getGeneration()) return;
+      if (!granted) {
+        el('instruction').textContent = 'Ad unavailable. Tap the goal for a free peek.';
+        return;
+      }
+    }
+    if (useHint()) {
+      save.usedHint = today;
+      persistSave(save);
+    }
+  } finally {
+    requestingHint = false;
+    updateNavState();
   }
 });
-
-btnRush.addEventListener('click', () => {
-  unlockAudio();
-  playUiTap();
-  triggerUiTap();
-  if (!canAccessOnlineFeature()) {
-    statusPillEl.textContent = '⚡ Press Rush requires an internet connection';
-    return;
-  }
-  startPressRush();
-});
+btnRush.addEventListener('click', openRush);
 
 btnRushSkip.addEventListener('click', () => {
   if (!rushActive) return;
@@ -761,7 +1213,7 @@ btnRushSkip.addEventListener('click', () => {
   rushTimeLeft = Math.max(0.5, rushTimeLeft - 3);
   updateRushHud();
   rushStageIndex += 1;
-  loadPoster(getPressRushPoster(rushStageIndex, save.themeId));
+  loadPoster(getPressRushPoster(rushStageIndex, save.themeId, dayNumber(rushWeek)));
   statusPillEl.textContent = 'Skipped (−3s) · Fresh Rush print!';
 });
 
@@ -769,11 +1221,7 @@ btnDaily.addEventListener('click', () => {
   unlockAudio();
   playUiTap();
   triggerUiTap();
-  if (!canAccessOnlineFeature()) {
-    statusPillEl.textContent = '☀ Daily Print requires an internet connection';
-    return;
-  }
-  loadPoster(getDailyPosterLevel(getTodayKey(), save.themeId));
+  loadPoster(dailyPage(getTodayKey(), save.themeId));
 });
 
 btnSandbox.addEventListener('click', () => {
@@ -795,8 +1243,9 @@ btnSbMirror.addEventListener('click', () => {
 
 btnSbShape.addEventListener('click', () => {
   const st = engine.getCurrentState();
-  sandboxShapeIdx = (sandboxShapeIdx + 1) % SANDBOX_SHAPES.length;
-  const nextShape = SANDBOX_SHAPES[sandboxShapeIdx];
+  const tool = activeLevel.tools[st.selectedToolIndex];
+  const cycle = tool.secondaryInk ? shapes : shapes.slice(0, -1);
+  const nextShape = cycle[(cycle.indexOf(tool.shape) + 1) % cycle.length];
   engine.setSandboxToolShape(st.selectedToolIndex, nextShape);
   activeLevel.tools[st.selectedToolIndex] = {
     ...activeLevel.tools[st.selectedToolIndex],
@@ -807,19 +1256,30 @@ btnSbShape.addEventListener('click', () => {
   renderStampTray(st.selectedToolIndex, st.rotation);
 });
 
+el('album').onclick = openNotebook;
+el('btn-create').onclick = () => {
+  try {
+    const code = encodeDrawing(engine.drawing());
+    openInvite(code, engine.drawing().length);
+  } catch (err) {
+    el('instruction').textContent = (err as Error).message;
+  }
+};
 btnSbClear.addEventListener('click', () => engine.clearSandboxSheet());
 
 btnReplay.addEventListener('click', () => {
   unlockAudio();
   playUiTap();
   triggerUiTap();
-  if (outOfPressesModal || rushCompleteModal) {
-    clearStarTimers();
-    victoryOverlayEl.classList.add('hidden');
-    openGalleryMap();
+  if (outOfPressesModal) {
+    rescue(false);
     return;
   }
-  loadPoster(activeLevel);
+  if (rushCompleteModal) {
+    loadPoster(getChromaPosterLevel(save.currentLevel, save.themeId));
+    return;
+  }
+  loadPoster({ ...activeLevel, intro: false });
 });
 
 btnNext.addEventListener('click', () => {
@@ -827,19 +1287,17 @@ btnNext.addEventListener('click', () => {
   playUiTap();
   triggerUiTap();
   if (rushCompleteModal) {
-    if (!canAccessOnlineFeature()) {
-      statusPillEl.textContent = '⚡ Press Rush requires an internet connection';
-      return;
-    }
     startPressRush();
     return;
   }
   if (outOfPressesModal) {
-    loadPoster(activeLevel);
+    loadPoster({ ...activeLevel, intro: false });
     return;
   }
-  const nextNum = activeLevel.isDaily ? save.highestUnlocked : activeLevel.levelNumber + 1;
-  loadPoster(getChromaPosterLevel(nextNum, save.themeId));
+  const next = campaign(activeLevel) ? activeLevel.levelNumber + 1 : save.highestUnlocked;
+  const ad = adPending;
+  loadPoster(getChromaPosterLevel(next, save.themeId));
+  if (ad) void maybeShowInterstitialAfterLevel(ad);
 });
 
 btnSheetClose.addEventListener('click', () => {
@@ -854,17 +1312,49 @@ sheetOverlayEl.addEventListener('click', (e) => {
   }
 });
 
-// Boot studio music on first touch/click (respecting persisted mute preference)
-const bootMusicOnce = () => {
+// Mobile browsers can require the end of a tap before allowing Web Audio.
+// Capture it before the game handles the stamp, including taps that suppress click.
+function resumeGameAudio() {
   unlockAudio();
-  if (isMusicEnabled()) {
-    startStudioMusic();
-  }
-  window.removeEventListener('pointerdown', bootMusicOnce);
-  window.removeEventListener('touchstart', bootMusicOnce);
-};
-window.addEventListener('pointerdown', bootMusicOnce, { passive: true });
-window.addEventListener('touchstart', bootMusicOnce, { passive: true });
+  startStudioMusic();
+}
+const gestureOptions = { capture: true, passive: true };
+window.addEventListener(
+  'pointerdown',
+  (event) => {
+    if (event.pointerType === 'mouse') resumeGameAudio();
+  },
+  gestureOptions
+);
+for (const event of ['pointerup', 'touchend', 'click', 'keydown']) {
+  window.addEventListener(event, resumeGameAudio, gestureOptions);
+}
 
 // Boot into active notebook page (no page-turn animation on initial load)
-loadPoster(activeLevel, false);
+function acceptHash() {
+  if (!location.hash.startsWith('#WB1-')) return false;
+  try {
+    const level = readChallenge(location.hash, save.themeId);
+    loadPoster(level, false);
+    return true;
+  } catch {
+    return false;
+  }
+}
+const visitingInvite = acceptHash();
+if (!visitingInvite) {
+  loadPoster(activeLevel, false);
+  if (location.hash.startsWith('#WB1-')) el('instruction').textContent = 'This challenge link is invalid.';
+}
+if (!activeLevel.intro) save.started = true;
+persistSave(save);
+window.addEventListener('hashchange', acceptHash);
+function refreshDay() {
+  if (lastDay === getTodayKey()) return;
+  lastDay = getTodayKey();
+  updateNavState();
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshDay();
+});
+window.setInterval(refreshDay, 60000);

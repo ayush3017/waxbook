@@ -33,6 +33,7 @@ import {
   type SolutionStep,
   type StampShapeId,
 } from './levels';
+import type { DoodleMove } from './challenge';
 import type { RisoPalette } from './palettes';
 
 interface InkDrop {
@@ -59,6 +60,7 @@ interface FloatingTag {
 }
 
 interface SheetSnapshot {
+  move?: DoodleMove;
   grid: number[];
   tape: number[];
   presses: number;
@@ -78,6 +80,7 @@ export interface PressEngineCallbacks {
 }
 
 export class ChromaPressEngine {
+  private resizeObserver = new ResizeObserver(() => this.handleResize());
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private callbacks: PressEngineCallbacks;
@@ -113,7 +116,7 @@ export class ChromaPressEngine {
   private showGhostOverlay = false;
 
   // Hint state
-  private activeHint: (SolutionStep & { timer: number }) | null = null;
+  private activeHint: SolutionStep | null = null;
 
   // Tactile Stamp Juice
   private pressSlamAnim = 0;
@@ -166,12 +169,14 @@ export class ChromaPressEngine {
     window.addEventListener('touchend', this.handleTouchEnd);
     window.addEventListener('touchcancel', this.handleTouchEnd);
 
+    this.resizeObserver.observe(canvas);
     this.handleResize();
     this.lastTime = performance.now();
     this.rafId = requestAnimationFrame(this.tick);
   }
 
   public destroy(): void {
+    this.resizeObserver.disconnect();
     if (this.clearTimeoutId !== null) {
       window.clearTimeout(this.clearTimeoutId);
       this.clearTimeoutId = null;
@@ -314,13 +319,53 @@ export class ChromaPressEngine {
     this.tags = [];
     this.pressSlamAnim = 0;
 
+    if (level.intro) {
+      for (const step of level.solution.slice(0, 2)) {
+        const tool = level.tools[step.toolIndex];
+        this.history.push({
+          grid: this.grid,
+          tape: this.tape,
+          presses: this.presses,
+          move: { ...step, shape: tool.shape, fold: level.mirror },
+        });
+        const result = applyStampToSheet(
+          this.grid,
+          this.tape,
+          level.fixedMask,
+          level.gridSize,
+          tool,
+          step.col,
+          step.row,
+          step.rot,
+          level.mirror
+        );
+        this.grid = result.nextGrid;
+        this.tape = result.nextTape;
+        this.presses++;
+      }
+      this.selectedToolIndex = 2;
+    }
     this.applyPalette(level.palette);
     this.computeSheetLayout();
     this.emitState();
   }
 
+  public drawing(): DoodleMove[] {
+    const moves: DoodleMove[] = [];
+    for (const { move } of this.history) {
+      if (move) moves.push(move);
+      else moves.length = 0;
+    }
+    return moves;
+  }
+
+  public spent(index: number): boolean {
+    return this.level.tools[index]?.uses === 1 && this.history.some((s) => s.move?.toolIndex === index);
+  }
+
   public selectTool(index: number): void {
-    if (!this.level || index < 0 || index >= this.level.tools.length) return;
+    if (!this.level || this.cleared || index < 0 || index >= this.level.tools.length || this.spent(index))
+      return;
     unlockAudio();
     if (this.selectedToolIndex === index) {
       // Tapping the already-selected stamp conveniently rotates it 90°!
@@ -328,6 +373,8 @@ export class ChromaPressEngine {
       return;
     }
     this.selectedToolIndex = index;
+    this.activeHint = null;
+    this.rotation = 0;
     playGridHover();
     triggerUiTap();
     this.emitState();
@@ -336,6 +383,7 @@ export class ChromaPressEngine {
   public rotateSelected(): void {
     if (!this.level || this.cleared) return;
     unlockAudio();
+    this.activeHint = null;
     this.rotation = ((this.rotation + 1) % 4) as 0 | 1 | 2 | 3;
     // Keep hovered stamp cleanly clamped inside the sheet after rotating
     if (this.hoverCell) {
@@ -367,6 +415,11 @@ export class ChromaPressEngine {
     if (!this.level || this.history.length === 0 || this.cleared) return;
     unlockAudio();
     const prev = this.history.pop()!;
+    this.activeHint = null;
+    if (prev.move && !this.level.isSandbox) {
+      this.selectedToolIndex = prev.move.toolIndex;
+      this.rotation = prev.move.rot;
+    }
     this.grid = prev.grid;
     this.tape = prev.tape;
     this.presses = prev.presses;
@@ -459,6 +512,7 @@ export class ChromaPressEngine {
     if (
       !this.level ||
       this.cleared ||
+      this.level.challenge ||
       this.level.isDaily ||
       this.level.isSandbox ||
       this.level.isRush ||
@@ -469,6 +523,23 @@ export class ChromaPressEngine {
     }
     const prefix = this.findMatchedSolutionPrefix();
     if (prefix === null) {
+      // The two introductory layers commute. A correct second layer placed first
+      // should be followed by its partner, not an Undo instruction.
+      const first = this.level.solution[0];
+      const next = applyStampToSheet(
+        this.grid,
+        this.tape,
+        this.level.fixedMask,
+        this.level.gridSize,
+        this.level.tools[first.toolIndex],
+        first.col,
+        first.row,
+        first.rot,
+        this.level.mirror
+      );
+      if (gridsMatch(next.nextGrid, this.level.target)) {
+        return { active: true, needsUndo: false, stepIndex: 0, step: first };
+      }
       return { active: true, needsUndo: true, stepIndex: -1, step: null };
     }
     if (prefix >= this.level.solution.length) {
@@ -483,78 +554,53 @@ export class ChromaPressEngine {
   }
 
   public triggerHint(): boolean {
-    if (!this.level || this.cleared || this.level.isSandbox || this.level.isRush || this.level.solution.length === 0) {
+    if (
+      !this.level ||
+      this.cleared ||
+      this.level.isSandbox ||
+      this.level.isRush ||
+      this.level.solution.length === 0
+    ) {
       return false;
     }
 
-    let stepIdx = this.findMatchedSolutionPrefix();
-
-    // If the player diverged from the solution path, try finding any remaining step that strictly improves match;
-    // otherwise rewind cleanly to the last valid prefix (or blank sheet) so the hint always leads to a valid solve!
-    if (stepIdx === null) {
-      const curMatch = computeMatchPercent(this.grid, this.level.target, this.level.fixedMask);
-      let bestStep: SolutionStep | null = null;
-      let bestGain = 0;
-      for (const s of this.level.solution) {
-        const tool = this.level.tools[s.toolIndex];
-        if (!tool) continue;
-        const sim = applyStampToSheet(
-          this.grid,
-          this.tape,
-          this.level.fixedMask,
-          this.level.gridSize,
-          tool,
-          s.col,
-          s.row,
-          s.rot,
-          this.level.mirror
-        );
-        const nextMatch = computeMatchPercent(sim.nextGrid, this.level.target, this.level.fixedMask);
-        if (nextMatch - curMatch > bestGain) {
-          bestGain = nextMatch - curMatch;
-          bestStep = s;
-        }
+    // A locally better match can still be a dead end. Keep correct layers
+    // in any order on cutout prints and rewind only as far as needed.
+    const level = this.level;
+    const next = (): SolutionStep | undefined => {
+      if (level.illustration !== undefined) {
+        const possible = this.history.every(({ move }) => {
+          if (!move) return false;
+          const goal = level.solution[move.toolIndex];
+          const tool = level.tools[move.toolIndex];
+          const footprint = (s: SolutionStep) =>
+            getStampFootprint(tool, s.col, s.row, s.rot, level.gridSize, level.mirror)
+              .map((f) => f.row * level.gridSize + f.col)
+              .sort()
+              .join(',');
+          return footprint(move) === footprint(goal);
+        });
+        return possible ? level.solution.find((s) => !this.spent(s.toolIndex)) : undefined;
       }
-      if (bestStep) {
-        this.selectedToolIndex = bestStep.toolIndex;
-        this.rotation = bestStep.rot;
-        this.activeHint = { ...bestStep, timer: 5.5 };
-        playBlockRotate();
-        triggerBlockRotate();
-        this.emitState();
-        return true;
-      }
-
-      // Rewind to latest valid prefix in history (or fresh sheet)
-      let restored = false;
-      while (this.history.length > 0) {
-        const snap = this.history.pop()!;
-        this.grid = snap.grid;
-        this.tape = snap.tape;
-        this.presses = snap.presses;
-        const p = this.findMatchedSolutionPrefix();
-        if (p !== null) {
-          stepIdx = p;
-          restored = true;
-          break;
-        }
-      }
-      if (!restored) {
-        const n = this.level.gridSize * this.level.gridSize;
-        this.grid = new Array<number>(n).fill(INK_EMPTY);
-        this.tape = new Array<number>(n).fill(0);
-        this.presses = 0;
-        this.history = [];
-        stepIdx = 0;
-      }
-      this.outOfPressesTriggered = false;
+      const guided = this.getFtueGuidance();
+      if (guided.active && guided.step) return guided.step;
+      const prefix = this.findMatchedSolutionPrefix();
+      if (prefix === null || level.solution.length - prefix > level.maxPresses - this.presses) return;
+      return level.solution[prefix];
+    };
+    let step = next();
+    while (!step && this.history.length) {
+      const snap = this.history.pop()!;
+      this.grid = snap.grid;
+      this.tape = snap.tape;
+      this.presses = snap.presses;
+      step = next();
     }
-
-    const safeIdx = Math.min(Math.max(0, stepIdx ?? 0), this.level.solution.length - 1);
-    const step = this.level.solution[safeIdx];
+    if (!step) return false;
+    this.outOfPressesTriggered = false;
     this.selectedToolIndex = step.toolIndex;
     this.rotation = step.rot;
-    this.activeHint = { ...step, timer: 5.5 };
+    this.activeHint = step;
     playBlockRotate();
     triggerBlockRotate();
     this.emitState();
@@ -592,8 +638,8 @@ export class ChromaPressEngine {
 
   private handleResize(): void {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.width = window.innerWidth;
-    this.height = window.innerHeight;
+    this.width = Math.max(1, this.canvas.clientWidth);
+    this.height = Math.max(1, this.canvas.clientHeight);
     this.canvas.width = Math.floor(this.width * dpr);
     this.canvas.height = Math.floor(this.height * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -601,16 +647,10 @@ export class ChromaPressEngine {
   }
 
   private computeSheetLayout(): void {
-    const isRush = Boolean(this.level?.isRush);
-    const isSandbox = Boolean(this.level?.isSandbox);
-    const topSpace = isSandbox ? 132 : isRush ? 186 : 162;
-    const bottomSpace = 172;
-    const availW = Math.min(this.width - 30, 386);
-    const availH = Math.max(200, this.height - topSpace - bottomSpace);
-    this.sheetSize = Math.round(Math.min(availW, availH));
+    this.sheetSize = Math.max(1, Math.floor(Math.min(this.width - 14, this.height - 26, 448)));
     this.sheetX = Math.round((this.width - this.sheetSize) / 2);
-    this.sheetY = Math.round(topSpace + (availH - this.sheetSize) / 2);
-    this.gridPad = Math.max(14, Math.round(this.sheetSize * 0.056));
+    this.sheetY = Math.round((this.height - this.sheetSize) / 2);
+    this.gridPad = Math.round(this.sheetSize * 0.028);
     const gSize = this.level?.gridSize ?? 4;
     this.cellSize = (this.sheetSize - this.gridPad * 2 - 8) / gSize;
   }
@@ -664,8 +704,7 @@ export class ChromaPressEngine {
 
   private updateHover(clientX: number, clientY: number): void {
     const next = this.clientToGridCell(clientX, clientY);
-    const changed =
-      next?.col !== this.hoverCell?.col || next?.row !== this.hoverCell?.row;
+    const changed = next?.col !== this.hoverCell?.col || next?.row !== this.hoverCell?.row;
     this.hoverCell = next;
     if (changed && next && this.isPointerDown) {
       playGridHover();
@@ -684,7 +723,16 @@ export class ChromaPressEngine {
     col = clamped.col;
     row = clamped.row;
 
+    if (this.spent(this.selectedToolIndex)) return;
     this.history.push({
+      move: {
+        toolIndex: this.selectedToolIndex,
+        shape: tool.shape,
+        fold: this.level.mirror,
+        col,
+        row,
+        rot: this.rotation,
+      },
       grid: this.grid.slice(),
       tape: this.tape.slice(),
       presses: this.presses,
@@ -749,6 +797,12 @@ export class ChromaPressEngine {
       }
     }
 
+    if (tool.uses === 1) {
+      const next = this.level.tools.findIndex((_, i) => !this.spent(i));
+      if (next >= 0) this.selectedToolIndex = next;
+      this.rotation = 0;
+    }
+    this.hoverCell = null;
     this.emitState();
 
     // Check poster match!
@@ -756,7 +810,7 @@ export class ChromaPressEngine {
       this.cleared = true;
       const gen = this.levelGeneration;
       const capturedPresses = Math.max(1, this.presses);
-      const delay = this.level.isRush ? 140 : 280;
+      const delay = this.level.isRush ? 140 : 680;
       if (this.clearTimeoutId !== null) {
         window.clearTimeout(this.clearTimeoutId);
       }
@@ -795,6 +849,13 @@ export class ChromaPressEngine {
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
+    if (
+      document.querySelector('.modal-overlay:not(.hidden)') ||
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLTextAreaElement ||
+      (e.key === ' ' && e.target instanceof HTMLButtonElement)
+    )
+      return;
     if (e.key === 'r' || e.key === 'R' || e.key === ' ') {
       e.preventDefault();
       this.rotateSelected();
@@ -826,6 +887,10 @@ export class ChromaPressEngine {
   private handlePointerUp(e: PointerEvent): void {
     if (e.pointerType === 'touch' || !this.isPointerDown) return;
     this.isPointerDown = false;
+    if (e.type === 'pointercancel') {
+      this.hoverCell = null;
+      return;
+    }
     const cell = this.clientToGridCell(e.clientX, e.clientY);
     if (cell) {
       this.commitStampAt(cell.col, cell.row);
@@ -873,7 +938,7 @@ export class ChromaPressEngine {
         this.activeTouchId = null;
         this.isPointerDown = false;
         this.hoverCell = null;
-        if (cell) {
+        if (cell && e.type !== 'touchcancel') {
           this.commitStampAt(cell.col, cell.row);
         }
         return;
@@ -916,7 +981,12 @@ export class ChromaPressEngine {
         y: y + (Math.random() - 0.5) * 28,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd - (kind === 'confetti' ? 75 : 20),
-        size: kind === 'tape' ? 8 + Math.random() * 6 : kind === 'confetti' ? 5 + Math.random() * 5 : 2.5 + Math.random() * 4.5,
+        size:
+          kind === 'tape'
+            ? 8 + Math.random() * 6
+            : kind === 'confetti'
+              ? 5 + Math.random() * 5
+              : 2.5 + Math.random() * 4.5,
         color,
         life: 0,
         maxLife: kind === 'confetti' ? 0.75 + Math.random() * 0.45 : 0.38 + Math.random() * 0.25,
@@ -950,14 +1020,10 @@ export class ChromaPressEngine {
       this.pressSlamAnim = Math.max(0, this.pressSlamAnim - dt * 5.2);
     }
     if (this.pageTurnAnim > 0) {
-      this.pageTurnAnim = Math.max(0, this.pageTurnAnim - dt * 2.15);
+      this.pageTurnAnim = Math.max(0, this.pageTurnAnim - dt * (this.level.isRush ? 5 : 2.15));
       if (this.pageTurnAnim === 0) {
         this.prevPageCanvas = null;
       }
-    }
-    if (this.activeHint) {
-      this.activeHint.timer -= dt;
-      if (this.activeHint.timer <= 0) this.activeHint = null;
     }
     for (let i = 0; i < this.cellAnim.length; i++) {
       if (this.cellAnim[i] > 0) {
@@ -990,8 +1056,6 @@ export class ChromaPressEngine {
     ctx.clearRect(0, 0, this.width, this.height);
     if (!this.level) return;
 
-    this.drawStudioDesk(ctx);
-
     ctx.save();
     // Apply tactile stamp screen-thump shake
     if (this.shakeTimer > 0 && this.shakeDuration > 0) {
@@ -1018,154 +1082,29 @@ export class ChromaPressEngine {
     this.drawFtueGuide(ctx);
     this.drawHoverStampPreview(ctx);
     this.drawPageTurnOverlay(ctx);
-    this.drawSpiralBinding(ctx);
+
     this.drawParticles(ctx);
     this.drawTags(ctx);
     ctx.restore();
   }
 
-  private drawStudioDesk(ctx: CanvasRenderingContext2D): void {
-    const p = this.level.palette;
-    // Warm sunlit wooden/kraft sketchbook desk
-    ctx.fillStyle = p.deskBg;
-    ctx.fillRect(0, 0, this.width, this.height);
-
-    // Subtle diagonal desk texture lines
-    ctx.strokeStyle = 'rgba(43, 38, 35, 0.032)';
-    ctx.lineWidth = 1;
-    for (let y = 18; y < this.height; y += 24) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(this.width, y);
-      ctx.stroke();
-    }
-
-    if (this.grainPattern) {
-      ctx.fillStyle = this.grainPattern;
-      ctx.fillRect(0, 0, this.width, this.height);
-    }
-  }
-
-  private drawCottonSheet(ctx: CanvasRenderingContext2D, withShadow = true): void {
-    const p = this.level.palette;
-    const x = this.sheetX;
-    const y = this.sheetY;
-    const s = this.sheetSize;
-
-    // Stacked notebook paper edges underneath (looks like a thick spiral pad!)
+  private drawCottonSheet(ctx: CanvasRenderingContext2D, withShadow = true) {
+    const { sheetX: x, sheetY: y, sheetSize: s } = this;
     if (withShadow) {
-      ctx.fillStyle = 'rgba(43, 38, 35, 0.18)';
-      this.roundRect(ctx, x + 7, y + 9, s, s, 8);
+      ctx.fillStyle = 'rgba(50,38,20,.16)';
+      this.roundRect(ctx, x + 1, y + 4, s, s, 8);
       ctx.fill();
-
-      // Page stack thickness layers
-      ctx.fillStyle = '#ede5d2';
-      ctx.strokeStyle = p.inkBlack;
-      ctx.lineWidth = 1.6;
-      this.roundRect(ctx, x + 4, y + 5, s, s, 7);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#f5eedf';
-      this.roundRect(ctx, x + 2, y + 2.5, s, s, 7);
-      ctx.fill();
-      ctx.stroke();
     }
-
-    // Main ruled notebook sheet
-    ctx.fillStyle = p.paper;
-    this.roundRect(ctx, x, y, s, s, 7);
+    ctx.fillStyle = this.level.palette.paper;
+    this.roundRect(ctx, x, y, s, s, 8);
     ctx.fill();
-
-    // Clipped ruled lines, red margin line, and paper grain
-    ctx.save();
-    this.roundRect(ctx, x, y, s, s, 7);
-    ctx.clip();
-
-    // Classic light-blue notebook horizontal ruled lines
-    ctx.strokeStyle = 'rgba(59, 130, 246, 0.16)';
-    ctx.lineWidth = 1;
-    const lineGap = Math.max(18, Math.round(this.cellSize * 0.34));
-    for (let ly = y + 26; ly < y + s - 6; ly += lineGap) {
-      ctx.beginPath();
-      ctx.moveTo(x, ly);
-      ctx.lineTo(x + s, ly);
-      ctx.stroke();
-    }
-
-    // Classic vertical red notebook margin line
-    ctx.strokeStyle = 'rgba(239, 68, 68, 0.24)';
-    ctx.lineWidth = 1.4;
-    const marginX = x + Math.max(14, Math.round(this.gridPad * 0.72));
-    ctx.beginPath();
-    ctx.moveTo(marginX, y);
-    ctx.lineTo(marginX, y + s);
+    ctx.strokeStyle = '#534e42';
+    ctx.lineWidth = 1.6;
     ctx.stroke();
-
     if (this.grainPattern) {
       ctx.fillStyle = this.grainPattern;
       ctx.fillRect(x, y, s, s);
     }
-
-    // Tiny subtle dog-eared page corner fold at bottom-right
-    const ear = 14;
-    ctx.fillStyle = '#ebe1cd';
-    ctx.beginPath();
-    ctx.moveTo(x + s - ear, y + s);
-    ctx.lineTo(x + s, y + s - ear);
-    ctx.lineTo(x + s - ear, y + s - ear);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(43, 38, 35, 0.28)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.restore();
-
-    // Hand-drawn ink border around the notebook page
-    ctx.strokeStyle = p.inkBlack;
-    ctx.lineWidth = 2.4;
-    this.roundRect(ctx, x, y, s, s, 7);
-    ctx.stroke();
-  }
-
-  private drawSpiralBinding(ctx: CanvasRenderingContext2D): void {
-    const p = this.level.palette;
-    const x = this.sheetX;
-    const y = this.sheetY;
-    const s = this.sheetSize;
-    const ringCount = 9;
-    const step = (s - 40) / (ringCount - 1);
-
-    ctx.save();
-    for (let i = 0; i < ringCount; i++) {
-      const rx = x + 20 + i * step;
-      // Punched paper hole
-      ctx.fillStyle = '#6f655a';
-      ctx.beginPath();
-      ctx.arc(rx, y + 9, 4.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = p.inkBlack;
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-
-      // Metallic curved wire spiral ring looping over top edge
-      ctx.strokeStyle = '#47423e';
-      ctx.lineWidth = 3.2;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(rx - 2, y + 9);
-      ctx.bezierCurveTo(rx - 7, y - 10, rx + 7, y - 10, rx + 2, y + 2);
-      ctx.stroke();
-
-      // Highlight glint on wire ring
-      ctx.strokeStyle = '#e7e2da';
-      ctx.lineWidth = 1.1;
-      ctx.beginPath();
-      ctx.moveTo(rx - 2.5, y - 4);
-      ctx.quadraticCurveTo(rx, y - 7.5, rx + 2, y - 3.5);
-      ctx.stroke();
-    }
-    ctx.restore();
   }
 
   private drawPageTurnOverlay(ctx: CanvasRenderingContext2D): void {
@@ -1213,7 +1152,8 @@ export class ChromaPressEngine {
       ctx.shadowOffsetX = -4;
 
       const curlGrad = ctx.createLinearGradient(flapLeft, 0, foldX, 0);
-      curlGrad.addColorStop(0, '#efe6d4');
+      const cover = document.getElementById('app')?.style.getPropertyValue('--cover');
+      curlGrad.addColorStop(0, cover && cover !== '#443a39' ? cover : '#efe6d4');
       curlGrad.addColorStop(0.55, '#fffdf7');
       curlGrad.addColorStop(1, '#dfd2b8');
       ctx.fillStyle = curlGrad;
@@ -1339,7 +1279,7 @@ export class ChromaPressEngine {
     const gSize = this.level.gridSize;
     const gx0 = this.sheetX + this.gridPad;
     const gy0 = this.sheetY + this.gridPad + 5;
-    const gap = 5;
+    const gap = 3;
 
     for (let r = 0; r < gSize; r++) {
       for (let c = 0; c < gSize; c++) {
@@ -1376,6 +1316,11 @@ export class ChromaPressEngine {
 
           this.drawSketchBox(ctx, cx, cy, cw, ch, idx + 7, p.inkBlack, 1.8);
         } else {
+          if (!val) {
+            ctx.fillStyle = 'rgba(121,91,28,.055)';
+            ctx.fillRect(cx, cy, cw, ch);
+            ctx.setLineDash([3, 3]);
+          }
           if (val > 0) {
             this.drawCrayonFill(ctx, cx, cy, cw, ch, val, idx + this.level.levelNumber * 31, 1);
           }
@@ -1392,6 +1337,7 @@ export class ChromaPressEngine {
             val > 0 ? 1.7 : 1.2
           );
 
+          ctx.setLineDash([]);
           // Peelable Washi / Masking Tape Strip overlay!
           if (this.tape[idx]) {
             ctx.fillStyle = 'rgba(237, 212, 152, 0.9)';
@@ -1410,7 +1356,8 @@ export class ChromaPressEngine {
   }
 
   private drawMirrorFold(ctx: CanvasRenderingContext2D): void {
-    if (this.level.mirror === 'none') return;
+    const fold = this.level.tools[this.selectedToolIndex]?.fold ?? this.level.mirror;
+    if (fold === 'none') return;
     const p = this.level.palette;
     const cx = this.sheetX + this.sheetSize / 2;
     const cy = this.sheetY + this.sheetSize / 2;
@@ -1420,7 +1367,7 @@ export class ChromaPressEngine {
     ctx.lineWidth = 2.4;
     ctx.setLineDash([7, 5]);
     ctx.beginPath();
-    if (this.level.mirror === 'vertical') {
+    if (fold === 'vertical') {
       ctx.moveTo(cx, this.sheetY + 8);
       ctx.lineTo(cx, this.sheetY + this.sheetSize - 8);
     } else {
@@ -1432,11 +1379,11 @@ export class ChromaPressEngine {
 
     // Small fold badge at edge
     ctx.fillStyle = p.mixes[2];
-    const badgeText = this.level.mirror === 'vertical' ? '◀ ∥ MIRROR ▶' : '▲ ═ MIRROR ▼';
+    const badgeText = fold === 'vertical' ? '◀ ∥ MIRROR ▶' : '▲ ═ MIRROR ▼';
     ctx.font = '900 9.5px Inter, system-ui, sans-serif';
     const tw = ctx.measureText(badgeText).width + 12;
-    const bx = this.level.mirror === 'vertical' ? cx - tw / 2 : this.sheetX + this.sheetSize - tw - 10;
-    const by = this.level.mirror === 'vertical' ? this.sheetY - 10 : cy - 9;
+    const bx = fold === 'vertical' ? cx - tw / 2 : this.sheetX + this.sheetSize - tw - 10;
+    const by = fold === 'vertical' ? this.sheetY - 10 : cy - 9;
     this.roundRect(ctx, bx, by, tw, 18, 5);
     ctx.fill();
     ctx.fillStyle = '#ffffff';
@@ -1510,7 +1457,7 @@ export class ChromaPressEngine {
   }
 
   private drawHoverStampPreview(ctx: CanvasRenderingContext2D): void {
-    if (!this.hoverCell || this.cleared) return;
+    if (!this.hoverCell || this.cleared || this.spent(this.selectedToolIndex)) return;
     const tool = this.level.tools[this.selectedToolIndex];
     if (!tool) return;
 
@@ -1581,7 +1528,11 @@ export class ChromaPressEngine {
       ctx.setLineDash([]);
 
       // Crisp match check dot when preview matches Target!
-      if (!this.level.isSandbox && tool.ink !== INK_TAPE && preview.nextGrid[idx] === this.level.target[idx]) {
+      if (
+        !this.level.isSandbox &&
+        tool.ink !== INK_TAPE &&
+        preview.nextGrid[idx] === this.level.target[idx]
+      ) {
         ctx.fillStyle = '#ffffff';
         ctx.strokeStyle = p.inkBlack;
         ctx.lineWidth = 1.6;
@@ -1658,14 +1609,14 @@ export class ChromaPressEngine {
     if (this.selectedToolIndex !== step.toolIndex) {
       const label =
         this.level.levelNumber === 1
-          ? `2. PICK ${tool.label.split(' ')[0]} BELOW ↓`
+          ? `PICK ${tool.label.split(' ')[0]} BELOW ↓`
           : `PICK ${tool.label.split(' ')[0]} BAR BELOW ↓`;
       this.drawFtueStickyNote(ctx, sheetMidX, bottomNoteY, label);
       return;
     }
 
-    // On Page 02 Step 2, if Yellow bar is still horizontal, guide the player to tap Rotate!
-    if (this.level.levelNumber === 2 && stepIdx === 1 && this.rotation % 2 !== step.rot % 2) {
+    // Guide either bar back to the orientation used by the goal.
+    if (this.level.levelNumber === 2 && this.rotation % 2 !== step.rot % 2) {
       this.drawFtueStickyNote(ctx, sheetMidX, bottomNoteY, 'TAP ↻ ROTATE BELOW ↓');
       return;
     }
@@ -1735,7 +1686,11 @@ export class ChromaPressEngine {
     const ftueT = Math.max(0, this.elapsedTime - this.ftueStartTime);
     const cycle = (ftueT % 1.5) / 1.5;
     const pressed = cycle >= 0.25 && cycle <= 0.55;
-    const liftY = pressed ? 0 : cycle < 0.25 ? (1 - cycle / 0.25) * 12 : Math.min(1, (cycle - 0.55) / 0.28) * 12;
+    const liftY = pressed
+      ? 0
+      : cycle < 0.25
+        ? (1 - cycle / 0.25) * 12
+        : Math.min(1, (cycle - 0.55) / 0.28) * 12;
     const alpha = cycle > 0.86 ? 1 - (cycle - 0.86) / 0.14 : Math.min(1, cycle / 0.14);
 
     if (cycle >= 0.28 && cycle <= 0.86) {
@@ -1870,8 +1825,8 @@ export class ChromaPressEngine {
 export function renderTargetThumbnail(canvas: HTMLCanvasElement, level: ChromaPosterLevel): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const cssSize = 76;
+  const dpr = 2;
+  const cssSize = 96;
   canvas.width = cssSize * dpr;
   canvas.height = cssSize * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

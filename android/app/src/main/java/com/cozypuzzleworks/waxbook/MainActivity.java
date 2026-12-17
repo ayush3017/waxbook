@@ -8,6 +8,10 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(WaxbookStorePlugin.class);
+        if (!getString(R.string.game_services_project_id).isEmpty()) {
+            registerPlugin(WaxbookLeaderboardPlugin.class);
+        }
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
     }

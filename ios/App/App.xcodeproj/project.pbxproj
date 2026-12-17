@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D762404688E84151A91AC160 /* WaxbookLeaderboardPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D762404688E84151A91AC161 /* WaxbookLeaderboardPlugin.swift */; };
+		A88E25E7038C441987009520 /* WaxbookStorePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A88E25E7038C441987009521 /* WaxbookStorePlugin.swift */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
 		50379B232058CBB4000EE86E /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = 50379B222058CBB4000EE86E /* capacitor.config.json */; };
@@ -20,6 +22,9 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		D762404688E84151A91AC161 /* WaxbookLeaderboardPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaxbookLeaderboardPlugin.swift; sourceTree = "<group>"; };
+		D762404688E84151A91AC162 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
+		A88E25E7038C441987009521 /* WaxbookStorePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaxbookStorePlugin.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -64,6 +69,9 @@
 		504EC3061FED79650016851F /* App */ = {
 			isa = PBXGroup;
 			children = (
+				D762404688E84151A91AC161 /* WaxbookLeaderboardPlugin.swift */,
+				D762404688E84151A91AC162 /* App.entitlements */,
+				A88E25E7038C441987009521 /* WaxbookStorePlugin.swift */,
 				9575E846302683BC004C1ED7 /* CapacitorView.swift */,
 				9575E844302683A6004C1ED7 /* App.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
@@ -114,6 +122,10 @@
 						CreatedOnToolsVersion = 9.2;
 						LastSwiftMigration = 1100;
 						ProvisioningStyle = Automatic;
+						SystemCapabilities = {
+							com.apple.GameCenter = { enabled = 1; };
+							com.apple.InAppPurchase = { enabled = 1; };
+						};
 					};
 				};
 			};
@@ -160,6 +172,8 @@
 			files = (
 				9575E845302683A8004C1ED7 /* App.swift in Sources */,
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
+				D762404688E84151A91AC160 /* WaxbookLeaderboardPlugin.swift in Sources */,
+				A88E25E7038C441987009520 /* WaxbookStorePlugin.swift in Sources */,
 				9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */,
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,
 			);
@@ -291,7 +305,9 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				WAXBOOK_RUSH_LEADERBOARD_ID = com.cozypuzzleworks.waxbook.weeklyrush;
 				CURRENT_PROJECT_VERSION = 1;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
@@ -313,7 +329,9 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				WAXBOOK_RUSH_LEADERBOARD_ID = com.cozypuzzleworks.waxbook.weeklyrush;
 				CURRENT_PROJECT_VERSION = 1;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;

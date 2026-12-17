@@ -17,6 +17,8 @@ android/app/src/main/assets/public/
 *.aab
 *.keystore
 *.jks
+*.p8
+*.mobileprovision
 
 # iOS build artifacts (keep ios/ native project tracked)
 ios/DerivedData/
@@ -25,3 +27,8 @@ ios/App/App/public/
 ios/App/Pods/
 *.ipa
 *.xcarchive
+
+*.sqlite*
+/test-results/
+/playwright-report/
+/marketing-output/
