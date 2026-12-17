@@ -1,6 +1,5 @@
 import { Capacitor } from '@capacitor/core';
 import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
-import { isSoundEnabled } from './audio';
 
 const HAPTICS_PREF_KEY = 'waxbook_haptics_v1';
 
@@ -16,7 +15,7 @@ const isNative = Capacitor.isNativePlatform();
 let hapticsEnabled = loadHapticsPref();
 
 function canVibrate(): boolean {
-  return hapticsEnabled && isSoundEnabled();
+  return hapticsEnabled;
 }
 
 export function isHapticsEnabled(): boolean {

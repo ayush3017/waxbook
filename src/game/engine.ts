@@ -401,13 +401,157 @@ export class ChromaPressEngine {
     this.level = { ...this.level, tools: nextTools };
   }
 
+  public getGeneration(): number {
+    return this.levelGeneration;
+  }
+
+  /**
+   * Checks whether the current board (grid + tape) matches a prefix of `level.solution`.
+   * Returns `{ matchedSteps }` (0..solution.length) if on-track, or `null` if the player diverged.
+   */
+  private findMatchedSolutionPrefix(): number | null {
+    if (!this.level || this.level.solution.length === 0) return null;
+    const n = this.level.gridSize * this.level.gridSize;
+    let simGrid = new Array<number>(n).fill(INK_EMPTY);
+    let simTape = new Array<number>(n).fill(0);
+
+    const eq = (a: number[], b: number[]): boolean => {
+      if (a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+      return true;
+    };
+
+    if (eq(this.grid, simGrid) && eq(this.tape, simTape)) return 0;
+
+    for (let k = 0; k < this.level.solution.length; k++) {
+      const step = this.level.solution[k];
+      const tool = this.level.tools[step.toolIndex];
+      if (!tool) break;
+      const res = applyStampToSheet(
+        simGrid,
+        simTape,
+        this.level.fixedMask,
+        this.level.gridSize,
+        tool,
+        step.col,
+        step.row,
+        step.rot,
+        this.level.mirror
+      );
+      simGrid = res.nextGrid;
+      simTape = res.nextTape;
+      if (eq(this.grid, simGrid) && eq(this.tape, simTape)) {
+        return k + 1;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns board-state-aware FTUE guidance for Pages 01-02 so both canvas & DOM stay in sync.
+   */
+  public getFtueGuidance(): {
+    active: boolean;
+    needsUndo: boolean;
+    stepIndex: number;
+    step: SolutionStep | null;
+  } {
+    if (
+      !this.level ||
+      this.cleared ||
+      this.level.isDaily ||
+      this.level.isSandbox ||
+      this.level.isRush ||
+      (this.level.levelNumber !== 1 && this.level.levelNumber !== 2) ||
+      this.level.solution.length === 0
+    ) {
+      return { active: false, needsUndo: false, stepIndex: -1, step: null };
+    }
+    const prefix = this.findMatchedSolutionPrefix();
+    if (prefix === null) {
+      return { active: true, needsUndo: true, stepIndex: -1, step: null };
+    }
+    if (prefix >= this.level.solution.length) {
+      return { active: false, needsUndo: false, stepIndex: prefix, step: null };
+    }
+    return {
+      active: true,
+      needsUndo: false,
+      stepIndex: prefix,
+      step: this.level.solution[prefix],
+    };
+  }
+
   public triggerHint(): boolean {
-    if (!this.level || this.cleared || this.level.isSandbox || this.level.solution.length === 0) {
+    if (!this.level || this.cleared || this.level.isSandbox || this.level.isRush || this.level.solution.length === 0) {
       return false;
     }
-    // Determine which solution step to highlight next (if player made 0 presses -> step 0, else next matching step)
-    const stepIdx = Math.min(this.presses, this.level.solution.length - 1);
-    const step = this.level.solution[stepIdx];
+
+    let stepIdx = this.findMatchedSolutionPrefix();
+
+    // If the player diverged from the solution path, try finding any remaining step that strictly improves match;
+    // otherwise rewind cleanly to the last valid prefix (or blank sheet) so the hint always leads to a valid solve!
+    if (stepIdx === null) {
+      const curMatch = computeMatchPercent(this.grid, this.level.target, this.level.fixedMask);
+      let bestStep: SolutionStep | null = null;
+      let bestGain = 0;
+      for (const s of this.level.solution) {
+        const tool = this.level.tools[s.toolIndex];
+        if (!tool) continue;
+        const sim = applyStampToSheet(
+          this.grid,
+          this.tape,
+          this.level.fixedMask,
+          this.level.gridSize,
+          tool,
+          s.col,
+          s.row,
+          s.rot,
+          this.level.mirror
+        );
+        const nextMatch = computeMatchPercent(sim.nextGrid, this.level.target, this.level.fixedMask);
+        if (nextMatch - curMatch > bestGain) {
+          bestGain = nextMatch - curMatch;
+          bestStep = s;
+        }
+      }
+      if (bestStep) {
+        this.selectedToolIndex = bestStep.toolIndex;
+        this.rotation = bestStep.rot;
+        this.activeHint = { ...bestStep, timer: 5.5 };
+        playBlockRotate();
+        triggerBlockRotate();
+        this.emitState();
+        return true;
+      }
+
+      // Rewind to latest valid prefix in history (or fresh sheet)
+      let restored = false;
+      while (this.history.length > 0) {
+        const snap = this.history.pop()!;
+        this.grid = snap.grid;
+        this.tape = snap.tape;
+        this.presses = snap.presses;
+        const p = this.findMatchedSolutionPrefix();
+        if (p !== null) {
+          stepIdx = p;
+          restored = true;
+          break;
+        }
+      }
+      if (!restored) {
+        const n = this.level.gridSize * this.level.gridSize;
+        this.grid = new Array<number>(n).fill(INK_EMPTY);
+        this.tape = new Array<number>(n).fill(0);
+        this.presses = 0;
+        this.history = [];
+        stepIdx = 0;
+      }
+      this.outOfPressesTriggered = false;
+    }
+
+    const safeIdx = Math.min(Math.max(0, stepIdx ?? 0), this.level.solution.length - 1);
+    const step = this.level.solution[safeIdx];
     this.selectedToolIndex = step.toolIndex;
     this.rotation = step.rot;
     this.activeHint = { ...step, timer: 5.5 };
@@ -1493,18 +1637,22 @@ export class ChromaPressEngine {
 
   private drawFtueGuide(ctx: CanvasRenderingContext2D): void {
     if (!this.level || this.cleared || this.activeHint || this.pageTurnAnim > 0.05) return;
-    if (this.level.isDaily || this.level.isSandbox || this.level.isRush) return;
-    if (this.level.levelNumber !== 1 && this.level.levelNumber !== 2) return;
-    if (this.presses >= this.level.solution.length) return;
-
-    const step = this.level.solution[this.presses];
-    if (!step) return;
-    const tool = this.level.tools[step.toolIndex];
-    if (!tool) return;
+    const guide = this.getFtueGuidance();
+    if (!guide.active) return;
 
     const bob = Math.sin(this.elapsedTime * 4) * 2.5;
     const sheetMidX = this.sheetX + this.sheetSize / 2;
     const bottomNoteY = this.sheetY + this.sheetSize - 20 + bob * 0.5;
+
+    if (guide.needsUndo || !guide.step) {
+      this.drawFtueStickyNote(ctx, sheetMidX, bottomNoteY, 'TAP ↶ UNDO BELOW ↓');
+      return;
+    }
+
+    const step = guide.step;
+    const stepIdx = guide.stepIndex;
+    const tool = this.level.tools[step.toolIndex];
+    if (!tool) return;
 
     // If the player needs to pick the next stamp tool first, show a sticky note pointing down to the tray!
     if (this.selectedToolIndex !== step.toolIndex) {
@@ -1517,16 +1665,17 @@ export class ChromaPressEngine {
     }
 
     // On Page 02 Step 2, if Yellow bar is still horizontal, guide the player to tap Rotate!
-    if (this.level.levelNumber === 2 && this.presses === 1 && this.rotation % 2 !== step.rot % 2) {
+    if (this.level.levelNumber === 2 && stepIdx === 1 && this.rotation % 2 !== step.rot % 2) {
       this.drawFtueStickyNote(ctx, sheetMidX, bottomNoteY, 'TAP ↻ ROTATE BELOW ↓');
       return;
     }
 
-    // Highlight the exact target cells on the sketchbook grid + animated tapping finger!
+    // Compute exact clamped anchor cell so tapping where the hand points stamps the EXACT solution!
+    const anchor = clampAnchorToSheet(tool.shape, step.col, step.row, step.rot, this.level.gridSize);
     const footprint = getStampFootprint(
       tool,
-      step.col,
-      step.row,
+      anchor.col,
+      anchor.row,
       step.rot,
       this.level.gridSize,
       this.level.mirror
@@ -1540,7 +1689,6 @@ export class ChromaPressEngine {
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
-    let maxY = -Infinity;
 
     ctx.save();
     for (const f of footprint) {
@@ -1550,7 +1698,6 @@ export class ChromaPressEngine {
       minX = Math.min(minX, x);
       minY = Math.min(minY, y);
       maxX = Math.max(maxX, x + w);
-      maxY = Math.max(maxY, y + w);
 
       ctx.globalAlpha = 0.16 + pulse * 0.12;
       ctx.fillStyle = accent;
@@ -1569,22 +1716,22 @@ export class ChromaPressEngine {
     ctx.restore();
 
     if (!Number.isFinite(minX)) return;
-    const targetCx = (minX + maxX) / 2;
-    const targetCy = (minY + maxY) / 2;
+    const blockMidX = (minX + maxX) / 2;
+    const tapPt = this.cellCenter(anchor.col, anchor.row);
 
     // Sticky-note callout cleanly above the highlighted block
-    let noteText = '1. TAP HERE TO STAMP';
-    if (this.level.levelNumber === 1 && this.presses === 1) {
-      noteText = 'TAP TO MIX GREEN!';
-    } else if (this.level.levelNumber === 2 && this.presses === 0) {
+    let noteText = '1. TAP THIS CELL TO STAMP';
+    if (this.level.levelNumber === 1 && stepIdx === 1) {
+      noteText = 'TAP CELL TO MIX GREEN!';
+    } else if (this.level.levelNumber === 2 && stepIdx === 0) {
       noteText = '1. STAMP PINK BAR';
-    } else if (this.level.levelNumber === 2 && this.presses === 1) {
+    } else if (this.level.levelNumber === 2 && stepIdx === 1) {
       noteText = 'STAMP TO MIX ORANGE!';
     }
     const noteY = Math.max(this.sheetY + 26, minY - 22 + bob * 0.6);
-    this.drawFtueStickyNote(ctx, targetCx, noteY, noteText);
+    this.drawFtueStickyNote(ctx, blockMidX, noteY, noteText);
 
-    // Animated crisp tap hand right over the target block
+    // Animated crisp tap hand right on the CENTER of the anchor cell (never on the 4-cell seam!)
     const ftueT = Math.max(0, this.elapsedTime - this.ftueStartTime);
     const cycle = (ftueT % 1.5) / 1.5;
     const pressed = cycle >= 0.25 && cycle <= 0.55;
@@ -1598,12 +1745,12 @@ export class ChromaPressEngine {
       ctx.lineWidth = 2.2 * (1 - rp * 0.4);
       ctx.globalAlpha = (1 - rp) * 0.65;
       ctx.beginPath();
-      ctx.arc(targetCx, targetCy, 8 + rp * 24, 0, Math.PI * 2);
+      ctx.arc(tapPt.x, tapPt.y, 7 + rp * 20, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
-    this.drawFtueHand(ctx, targetCx, targetCy - liftY, alpha, pressed);
+    this.drawFtueHand(ctx, tapPt.x, tapPt.y - liftY, alpha, pressed);
   }
 
   private drawFtueStickyNote(ctx: CanvasRenderingContext2D, cx: number, cy: number, text: string): void {

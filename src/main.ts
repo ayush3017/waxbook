@@ -113,6 +113,7 @@ let rushTimerId: number | null = null;
 let rushLastTickMs = 0;
 let lastWholeSec = 60;
 let starTimerIds: number[] = [];
+let lastModalStars = 0;
 
 // Sandbox shape cycling
 const SANDBOX_SHAPES: StampShapeId[] = ['block2', 'bar3', 'L4', 'T4', 'plus', 'diag3', 'frame', 'single'];
@@ -204,26 +205,25 @@ function drawStampMiniCanvas(
   }
 }
 
-function getFtueDomTargets(presses: number, selectedIdx: number, rot: 0 | 1 | 2 | 3): { pulseToolIdx: number | null; pulseRotate: boolean } {
-  if (activeLevel.isDaily || activeLevel.isSandbox || activeLevel.isRush) {
-    return { pulseToolIdx: null, pulseRotate: false };
+function getFtueDomTargets(selectedIdx: number, rot: 0 | 1 | 2 | 3): { pulseToolIdx: number | null; pulseRotate: boolean; pulseUndo: boolean } {
+  const guide = engine.getFtueGuidance();
+  if (!guide.active) {
+    return { pulseToolIdx: null, pulseRotate: false, pulseUndo: false };
   }
-  if ((activeLevel.levelNumber !== 1 && activeLevel.levelNumber !== 2) || presses >= activeLevel.solution.length) {
-    return { pulseToolIdx: null, pulseRotate: false };
+  if (guide.needsUndo || !guide.step) {
+    return { pulseToolIdx: null, pulseRotate: false, pulseUndo: true };
   }
-  const step = activeLevel.solution[presses];
-  if (!step) return { pulseToolIdx: null, pulseRotate: false };
-  if (selectedIdx !== step.toolIndex) {
-    return { pulseToolIdx: step.toolIndex, pulseRotate: false };
+  if (selectedIdx !== guide.step.toolIndex) {
+    return { pulseToolIdx: guide.step.toolIndex, pulseRotate: false, pulseUndo: false };
   }
-  if (activeLevel.levelNumber === 2 && presses === 1 && rot % 2 !== step.rot % 2) {
-    return { pulseToolIdx: null, pulseRotate: true };
+  if (activeLevel.levelNumber === 2 && guide.stepIndex === 1 && rot % 2 !== guide.step.rot % 2) {
+    return { pulseToolIdx: null, pulseRotate: true, pulseUndo: false };
   }
-  return { pulseToolIdx: null, pulseRotate: false };
+  return { pulseToolIdx: null, pulseRotate: false, pulseUndo: false };
 }
 
-function renderStampTray(selectedIdx: number, rot: 0 | 1 | 2 | 3, presses = 0): void {
-  const { pulseToolIdx, pulseRotate } = getFtueDomTargets(presses, selectedIdx, rot);
+function renderStampTray(selectedIdx: number, rot: 0 | 1 | 2 | 3): void {
+  const { pulseToolIdx, pulseRotate, pulseUndo } = getFtueDomTargets(selectedIdx, rot);
   stampTrayEl.innerHTML = '';
   activeLevel.tools.forEach((tool, idx) => {
     const btn = document.createElement('button');
@@ -246,6 +246,7 @@ function renderStampTray(selectedIdx: number, rot: 0 | 1 | 2 | 3, presses = 0): 
   });
   rotDegEl.textContent = `${rot * 90}°`;
   btnRotate.classList.toggle('ftue-pulse', pulseRotate);
+  btnUndo.classList.toggle('ftue-pulse', pulseUndo);
 }
 
 function updateRushHud(): void {
@@ -341,6 +342,7 @@ function clearStarTimers(): void {
 
 function animateStars(count: number, visible = true): void {
   clearStarTimers();
+  lastModalStars = visible ? count : 0;
   victoryStarsEl.classList.toggle('hidden', !visible);
   if (!visible) return;
   const els = Array.from(victoryStarsEl.querySelectorAll<HTMLElement>('.star'));
@@ -373,7 +375,7 @@ function updateNavState(): void {
 }
 
 const engine = new ChromaPressEngine(canvas, {
-  onStateChanged({ presses, pressesLeft, matchPct, canUndo, selectedToolIndex, rotation }) {
+  onStateChanged({ pressesLeft, matchPct, canUndo, selectedToolIndex, rotation }) {
     btnUndo.disabled = !canUndo;
     if (!activeLevel.isSandbox) {
       matchLabelEl.textContent = `${matchPct}%`;
@@ -382,7 +384,7 @@ const engine = new ChromaPressEngine(canvas, {
       pressesChipEl.classList.toggle('low', pressesLeft <= 1);
       renderInkPips(activeLevel.maxPresses, pressesLeft);
     }
-    renderStampTray(selectedToolIndex, rotation, presses);
+    renderStampTray(selectedToolIndex, rotation);
   },
   onPosterCleared(presses) {
     if (activeLevel.isRush) {
@@ -495,6 +497,10 @@ function closeSheet(): void {
     rushLastTickMs = performance.now();
   }
   if (outOfPressesModal || rushCompleteModal) {
+    if (rushCompleteModal && lastModalStars > 0) {
+      const els = Array.from(victoryStarsEl.querySelectorAll<HTMLElement>('.star'));
+      els.forEach((el, idx) => el.classList.toggle('earned', idx < lastModalStars));
+    }
     victoryOverlayEl.classList.remove('hidden');
   }
 }
@@ -694,6 +700,10 @@ btnReset.addEventListener('click', () => {
   unlockAudio();
   playUiTap();
   triggerUiTap();
+  if (activeLevel.isSandbox) {
+    engine.clearSandboxSheet();
+    return;
+  }
   loadPoster(activeLevel);
 });
 
@@ -717,7 +727,12 @@ btnHint.addEventListener('click', async () => {
     statusPillEl.textContent = 'Connect to internet to unlock Studio Hints';
     return;
   }
+  const reqLevel = activeLevel;
+  const reqGen = engine.getGeneration();
   const granted = await showRewarded();
+  if (activeLevel !== reqLevel || engine.getGeneration() !== reqGen || activeLevel.isRush || activeLevel.isSandbox) {
+    return;
+  }
   if (granted) {
     engine.triggerHint();
     statusPillEl.textContent = 'Hint active — stamp inside the pulsing gold frame!';
@@ -812,6 +827,10 @@ btnNext.addEventListener('click', () => {
   playUiTap();
   triggerUiTap();
   if (rushCompleteModal) {
+    if (!canAccessOnlineFeature()) {
+      statusPillEl.textContent = '⚡ Press Rush requires an internet connection';
+      return;
+    }
     startPressRush();
     return;
   }

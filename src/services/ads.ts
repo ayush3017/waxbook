@@ -48,6 +48,7 @@ const PROD_IDS = {
 let initialized = false;
 let onlineListenerBound = false;
 let nonPersonalizedAds = false;
+let desiredMuted = false;
 let interstitialReady = false;
 let interstitialLoading = false;
 let rewardedReady = false;
@@ -107,6 +108,7 @@ export async function setAdsRemoved(removed: boolean): Promise<void> {
 }
 
 export async function setAdsMuted(muted: boolean): Promise<void> {
+  desiredMuted = muted;
   if (!Capacitor.isNativePlatform() || !initialized) return;
   try {
     await AdMob.setApplicationMuted({ muted });
@@ -232,6 +234,9 @@ export async function initAds(): Promise<void> {
       maxAdContentRating: MaxAdContentRating.General,
     });
     initialized = true;
+    if (desiredMuted) {
+      await AdMob.setApplicationMuted({ muted: true }).catch(() => {});
+    }
     attachAdLifecycleListeners();
     await runConsentAndTrackingFlow();
 
@@ -280,9 +285,11 @@ export async function maybeShowInterstitialAfterLevel(levelNumber: number): Prom
   if (now - lastInterstitialShownAt < INTERSTITIAL_MIN_COOLDOWN_MS) return;
 
   if (!Capacitor.isNativePlatform() || !initialized) return;
+  if (!interstitialReady) {
+    void preloadInterstitial();
+    return;
+  }
   try {
-    if (!interstitialReady) await preloadInterstitial();
-    if (!interstitialReady) return;
     levelsSinceLastInterstitial = 0;
     lastInterstitialShownAt = now;
     interstitialReady = false;
