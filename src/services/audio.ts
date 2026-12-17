@@ -212,6 +212,35 @@ export function playBleachFizz(): void {
 }
 
 /**
+ * Crisp realistic notebook page-turn paper swish when flipping to the next puzzle!
+ */
+export function playPageTurn(): void {
+  const audioCtx = ensureContext();
+  if (!audioCtx || !noiseBuffer) return;
+  const now = audioCtx.currentTime;
+
+  const src = audioCtx.createBufferSource();
+  src.buffer = noiseBuffer;
+  const bp = audioCtx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.setValueAtTime(1100, now);
+  bp.frequency.exponentialRampToValueAtTime(2800, now + 0.09);
+  bp.frequency.exponentialRampToValueAtTime(780, now + 0.22);
+  bp.Q.value = 1.1;
+
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(0.001, now);
+  g.gain.linearRampToValueAtTime(0.22, now + 0.045);
+  g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+
+  src.connect(bp);
+  bp.connect(g);
+  g.connect(audioCtx.destination);
+  src.start(now);
+  src.stop(now + 0.25);
+}
+
+/**
  * Quick sheet-undo paper flip swish.
  */
 export function playUndo(): void {

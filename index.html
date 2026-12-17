@@ -6,38 +6,44 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#e7dfd0" />
+    <meta name="theme-color" content="#dfd4be" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <title>Chroma Press · Risograph Print Studio</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Caveat:wght@700&family=Patrick+Hand&display=swap"
+      rel="stylesheet"
+    />
+    <title>Chroma Press · Crayon Sketchbook</title>
   </head>
   <body>
     <div id="app">
       <canvas id="game"></canvas>
 
-      <!-- TOP EDITORIAL MODE SWITCHER + SINGLE STUDIO MENU (No 6-icon top bar!) -->
+      <!-- TOP POST-IT NOTEBOOK BOOKMARK TABS + SINGLE MENU -->
       <header class="editorial-bar">
-        <nav class="mode-pills" aria-label="Studio Modes">
-          <button class="mode-pill active" id="btn-levels">POSTERS</button>
+        <nav class="mode-pills" aria-label="Notebook Sections">
+          <button class="mode-pill active" id="btn-levels">PAGES</button>
           <button class="mode-pill pill-rush" id="btn-rush">⚡ RUSH</button>
           <button class="mode-pill pill-daily" id="btn-daily"><span id="daily-btn-label">DAILY</span></button>
-          <button class="mode-pill pill-studio" id="btn-sandbox">STUDIO</button>
+          <button class="mode-pill pill-studio" id="btn-sandbox">✎ DOODLE</button>
         </nav>
-        <button class="drawer-btn" id="btn-studio-menu" title="Studio Settings & Inks" aria-label="Studio Settings">
+        <button class="drawer-btn" id="btn-studio-menu" title="Crayon Box & Sound" aria-label="Notebook Settings">
           ☰
         </button>
       </header>
 
-      <!-- HERO EDITORIAL PROOF HEADER: TARGET THUMBNAIL + TITLE + INK-DROP PIPS -->
+      <!-- TAPED GOAL POLAROID + HANDWRITTEN PAGE HEADER -->
       <section class="proof-stage-header" id="target-strip">
-        <button class="target-frame" id="btn-peek-target" title="Tap to toggle target peek on sheet">
+        <button class="target-frame" id="btn-peek-target" title="Tap to peek goal colors on your page">
           <canvas id="target-thumb" width="76" height="76"></canvas>
           <span class="peek-stamp" id="peek-label">PEEK</span>
         </button>
 
         <div class="editorial-meta">
           <div class="editorial-title-row">
-            <button class="poster-name-btn" id="btn-level-header" title="Browse All Posters">
-              <span class="edition-no" id="level-badge">NO. 01</span>
+            <button class="poster-name-btn" id="btn-level-header" title="Flip to Any Page">
+              <span class="edition-no" id="level-badge">PAGE 01</span>
               <span class="edition-name" id="level-subtitle">First Overprint</span>
               <span class="edition-caret">▾</span>
             </button>
@@ -47,40 +53,40 @@
           </div>
 
           <div class="press-meter-row">
-            <span class="meter-caption">INK PRESSES</span>
+            <span class="meter-caption">STAMPS:</span>
             <div class="ink-pips" id="ink-pips"></div>
-            <span class="presses-text" id="presses-chip">4 LEFT</span>
+            <span class="presses-text" id="presses-chip">4 left</span>
           </div>
 
-          <div class="studio-note" id="status-pill">Press Cyan &amp; Yellow overlapping — Cyan + Yellow = Riso Green!</div>
+          <div class="studio-note" id="status-pill">Press Cyan &amp; Yellow overlapping — Cyan + Yellow = Crayon Green!</div>
         </div>
       </section>
 
-      <!-- SANDBOX COMPACT HEADER (ONLY IN FREE STUDIO MODE) -->
+      <!-- DOODLE SANDBOX BAR -->
       <section class="sandbox-header hidden" id="sandbox-bar">
-        <span class="sb-title">FREE PRESS STUDIO</span>
+        <span class="sb-title">✎ FREE DOODLE PAGE</span>
         <div class="sb-controls">
-          <button class="sb-chip" id="btn-sb-mirror">MIRROR: OFF</button>
+          <button class="sb-chip" id="btn-sb-mirror">FOLD: OFF</button>
           <button class="sb-chip" id="btn-sb-shape">SHAPE ↻</button>
-          <button class="sb-chip sb-danger" id="btn-sb-clear">CLEAR</button>
+          <button class="sb-chip sb-danger" id="btn-sb-clear">NEW PAGE</button>
         </div>
       </section>
 
-      <!-- PRESS RUSH SCORE RIBBON (ONLY IN RUSH MODE) -->
+      <!-- RUSH SCORE RIBBON -->
       <div class="rush-ribbon hidden" id="rush-bar">
         <span class="rush-cell timer" id="rush-timer">⏱ 60s</span>
-        <span class="rush-cell score" id="rush-score">0 PTS</span>
+        <span class="rush-cell score" id="rush-score">0 pts</span>
         <span class="rush-cell combo" id="rush-combo">x1</span>
         <button class="rush-skip" id="btn-rush-skip">SKIP ⏭</button>
       </div>
 
-      <!-- BOTTOM PRINTMAKER'S DESK: RULER ACTION STRIP + CHUNKY STAMP SHELF (No bottom nav!) -->
+      <!-- BOTTOM PENCIL RULER TOOLBAR + CRAYON STAMP TRAY -->
       <footer class="print-desk">
         <div class="ruler-toolbar">
-          <button class="tool-act act-undo" id="btn-undo" title="Undo Last Press">↶ UNDO</button>
-          <button class="tool-act act-reset" id="btn-reset" title="Fresh Paper">↺ FRESH</button>
-          <button class="tool-act act-hint" id="btn-hint" title="Show Exact Stamp Hint">◎ HINT</button>
-          <button class="tool-act act-rotate" id="btn-rotate" title="Rotate Stamp 90°">
+          <button class="tool-act act-undo" id="btn-undo" title="Undo Last Stamp">↶ Undo</button>
+          <button class="tool-act act-reset" id="btn-reset" title="Fresh Page">↺ Fresh</button>
+          <button class="tool-act act-hint" id="btn-hint" title="Pencil Hint">◎ Hint</button>
+          <button class="tool-act act-rotate" id="btn-rotate" title="Turn Block 90°">
             ↻ <span id="rot-deg">0°</span>
           </button>
         </div>
@@ -88,31 +94,31 @@
         <div class="stamp-shelf" id="stamp-tray"></div>
       </footer>
 
-      <!-- VICTORY / OUT OF PRESSES MODAL -->
+      <!-- PAGE COMPLETE STICKER MODAL -->
       <div class="modal-overlay hidden" id="victory-overlay">
         <div class="modal-card victory-card">
           <div class="modal-ribbon"></div>
-          <div class="victory-kicker" id="victory-kicker">EDITION APPROVED</div>
+          <div class="victory-kicker" id="victory-kicker">PAGE COMPLETE!</div>
           <div class="victory-stars" id="victory-stars">
             <span class="star" data-star="1">★</span>
             <span class="star" data-star="2">★</span>
             <span class="star" data-star="3">★</span>
           </div>
           <h2 class="victory-title" id="victory-title">First Overprint</h2>
-          <p class="victory-stats" id="victory-stats">2 Presses (Par 2)</p>
+          <p class="victory-stats" id="victory-stats">2 Stamps (Par 2)</p>
           <div class="victory-actions">
-            <button class="btn-secondary" id="btn-replay">REPRINT</button>
-            <button class="btn-primary" id="btn-next">NEXT PRINT →</button>
+            <button class="btn-secondary" id="btn-replay">REDO PAGE</button>
+            <button class="btn-primary" id="btn-next">TURN PAGE →</button>
           </div>
         </div>
       </div>
 
-      <!-- GALLERY & STUDIO SETTINGS SHEET -->
+      <!-- NOTEBOOK INDEX & CRAYON BOX SHEET -->
       <div class="modal-overlay hidden" id="sheet-overlay">
         <div class="modal-card sheet-card">
           <div class="modal-ribbon"></div>
           <div class="sheet-header">
-            <h3 class="sheet-title" id="sheet-title">Print Gallery</h3>
+            <h3 class="sheet-title" id="sheet-title">Notebook Index</h3>
             <button class="sheet-close" id="btn-sheet-close" aria-label="Close">✕</button>
           </div>
           <div class="sheet-body" id="sheet-body"></div>

@@ -170,13 +170,32 @@ function drawStampMiniCanvas(
     const y = oy + (o.dr - minR) * cell;
     const ink = o.slot === 1 && tool.secondaryInk !== undefined ? tool.secondaryInk : tool.ink;
     if (ink === INK_BLEACH) {
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = '#ffd6e0'; // Pink eraser!
+      ctx.fillRect(x + 0.8, y + 0.8, cell - 1.6, cell - 1.6);
     } else if (ink === INK_TAPE) {
       ctx.fillStyle = p.tapeColor;
+      ctx.fillRect(x + 0.8, y + 0.8, cell - 1.6, cell - 1.6);
     } else {
-      ctx.fillStyle = p.mixes[ink] ?? p.inkBlack;
+      const col = p.mixes[ink] ?? p.inkBlack;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x + 0.8, y + 0.8, cell - 1.6, cell - 1.6);
+      ctx.clip();
+      ctx.globalAlpha = 0.72;
+      ctx.fillStyle = col;
+      ctx.fillRect(x + 0.8, y + 0.8, cell - 1.6, cell - 1.6);
+      // Tiny diagonal wax crayon strokes on the stamp preview too!
+      ctx.globalAlpha = 0.95;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.1;
+      ctx.beginPath();
+      for (let d = -cell; d < cell * 2; d += 3.2) {
+        ctx.moveTo(x + d, y);
+        ctx.lineTo(x + d - cell * 0.65, y + cell);
+      }
+      ctx.stroke();
+      ctx.restore();
     }
-    ctx.fillRect(x + 0.8, y + 0.8, cell - 1.6, cell - 1.6);
     ctx.strokeStyle = p.inkBlack;
     ctx.lineWidth = 1.4;
     ctx.strokeRect(x + 0.8, y + 0.8, cell - 1.6, cell - 1.6);
@@ -346,9 +365,9 @@ const engine = new ChromaPressEngine(canvas, {
     }
 
     victoryTitleEl.textContent = activeLevel.title;
-    victoryStatsEl.textContent = `${presses} Press${presses === 1 ? '' : 'es'} (Par ${activeLevel.parPresses})`;
-    btnReplay.textContent = 'REPRINT';
-    btnNext.textContent = 'NEXT PRINT →';
+    victoryStatsEl.textContent = `${presses} Stamp${presses === 1 ? '' : 's'} (Par ${activeLevel.parPresses})`;
+    btnReplay.textContent = 'REDO PAGE';
+    btnNext.textContent = 'TURN PAGE →';
     victoryOverlayEl.classList.remove('hidden');
     animateStars(stars, true);
     updateNavState();
@@ -375,7 +394,7 @@ const engine = new ChromaPressEngine(canvas, {
   },
 });
 
-function loadPoster(level: ChromaPosterLevel): void {
+function loadPoster(level: ChromaPosterLevel, turnPage = true): void {
   outOfPressesModal = false;
   rushCompleteModal = false;
   if (!level.isRush) {
@@ -390,10 +409,10 @@ function loadPoster(level: ChromaPosterLevel): void {
   levelBadgeEl.textContent = level.isRush
     ? '⚡ RUSH'
     : level.isSandbox
-      ? 'STUDIO'
+      ? 'DOODLE'
       : level.isDaily
         ? 'DAILY'
-        : `NO. ${String(level.levelNumber).padStart(2, '0')}`;
+        : `PAGE ${String(level.levelNumber).padStart(2, '0')}`;
   levelSubtitleEl.textContent = level.title;
   statusPillEl.textContent = level.hintText;
 
@@ -404,7 +423,7 @@ function loadPoster(level: ChromaPosterLevel): void {
   victoryOverlayEl.classList.add('hidden');
   closeSheet();
   updateNavState();
-  engine.loadLevel(level);
+  engine.loadLevel(level, turnPage);
   if (!level.isSandbox) {
     renderTargetThumbnail(targetThumbEl, level);
   }
@@ -422,7 +441,7 @@ function closeSheet(): void {
 function openGalleryMap(): void {
   playUiTap();
   triggerUiTap();
-  openSheet(`Print Gallery · ★ ${getTotalStars(save)}`);
+  openSheet(`Notebook Pages · ★ ${getTotalStars(save)}`);
 
   const count = Math.max(TOTAL_HANDCRAFTED_POSTERS, save.highestUnlocked + 2);
   const chapterNames = [
@@ -499,7 +518,7 @@ function openGalleryMap(): void {
 function openStudioDrawer(): void {
   playUiTap();
   triggerUiTap();
-  openSheet('Studio & Ink Sets');
+  openSheet('Crayon Box & Sound');
 
   sheetBodyEl.innerHTML = '';
 
@@ -547,7 +566,7 @@ function openStudioDrawer(): void {
 
   const inkHeader = document.createElement('div');
   inkHeader.className = 'drawer-section-title';
-  inkHeader.textContent = 'RISOGRAPH INK PALETTES';
+  inkHeader.textContent = 'CRAYON BOX PALETTES';
 
   const list = document.createElement('div');
   list.className = 'theme-list';
@@ -764,5 +783,5 @@ const bootMusicOnce = () => {
 window.addEventListener('pointerdown', bootMusicOnce, { passive: true });
 window.addEventListener('touchstart', bootMusicOnce, { passive: true });
 
-// Boot into active poster!
-loadPoster(activeLevel);
+// Boot into active notebook page (no page-turn animation on initial load)
+loadPoster(activeLevel, false);

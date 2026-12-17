@@ -2,6 +2,7 @@ import {
   playBleachFizz,
   playBlockRotate,
   playGridHover,
+  playPageTurn,
   playPosterComplete,
   playStampPress,
   playTapePeel,
@@ -81,6 +82,11 @@ export class ChromaPressEngine {
   private ctx: CanvasRenderingContext2D;
   private callbacks: PressEngineCallbacks;
   private grainPattern: CanvasPattern | null = null;
+  private crayonToothPattern: CanvasPattern | null = null;
+
+  // Real Notebook Page-Turn Transition state
+  private pageTurnAnim = 0; // 1 -> 0
+  private prevPageCanvas: HTMLCanvasElement | null = null;
 
   private width = 0;
   private height = 0;
@@ -129,6 +135,7 @@ export class ChromaPressEngine {
     this.callbacks = callbacks;
 
     this.grainPattern = this.buildPaperGrainPattern();
+    this.crayonToothPattern = this.buildCrayonToothPattern();
 
     this.handleResize = this.handleResize.bind(this);
     this.handlePointerDown = this.handlePointerDown.bind(this);
@@ -182,14 +189,48 @@ export class ChromaPressEngine {
     off.height = 96;
     const octx = off.getContext('2d');
     if (!octx) return null;
-    for (let i = 0; i < 420; i++) {
+    for (let i = 0; i < 460; i++) {
       const x = Math.random() * 96;
       const y = Math.random() * 96;
       const dark = Math.random() < 0.55;
-      octx.fillStyle = dark ? 'rgba(24, 20, 14, 0.032)' : 'rgba(255, 255, 255, 0.05)';
+      octx.fillStyle = dark ? 'rgba(42, 34, 24, 0.036)' : 'rgba(255, 255, 255, 0.06)';
       octx.fillRect(x, y, 1.5, 1.5);
     }
     return this.ctx.createPattern(off, 'repeat');
+  }
+
+  private buildCrayonToothPattern(): CanvasPattern | null {
+    const off = document.createElement('canvas');
+    off.width = 64;
+    off.height = 64;
+    const octx = off.getContext('2d');
+    if (!octx) return null;
+    // Paper tooth speckles showing lightly through wax crayon strokes
+    for (let i = 0; i < 240; i++) {
+      const x = Math.random() * 64;
+      const y = Math.random() * 64;
+      const w = 1 + Math.random() * 2.2;
+      const h = 0.8 + Math.random() * 1.4;
+      octx.fillStyle = Math.random() < 0.65 ? 'rgba(252, 248, 238, 0.24)' : 'rgba(35, 28, 22, 0.1)';
+      octx.fillRect(x, y, w, h);
+    }
+    return this.ctx.createPattern(off, 'repeat');
+  }
+
+  private snapshotCurrentPage(): HTMLCanvasElement | null {
+    if (!this.level || this.sheetSize <= 0) return null;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const snap = document.createElement('canvas');
+    snap.width = Math.max(1, Math.round(this.sheetSize * dpr));
+    snap.height = Math.max(1, Math.round(this.sheetSize * dpr));
+    const sctx = snap.getContext('2d');
+    if (!sctx) return null;
+    sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    sctx.translate(-this.sheetX, -this.sheetY);
+    this.drawCottonSheet(sctx, false);
+    this.drawCells(sctx);
+    this.drawMirrorFold(sctx);
+    return snap;
   }
 
   public applyPalette(palette: RisoPalette): void {
@@ -204,7 +245,18 @@ export class ChromaPressEngine {
     document.documentElement.style.setProperty('--ink-g', palette.mixes[5]);
   }
 
-  public loadLevel(level: ChromaPosterLevel): void {
+  public loadLevel(level: ChromaPosterLevel, animatePageTurn = false): void {
+    const shouldTurn = animatePageTurn && Boolean(this.level);
+    if (shouldTurn) {
+      this.prevPageCanvas = this.snapshotCurrentPage();
+      this.pageTurnAnim = 1;
+      playPageTurn();
+      triggerPeel();
+    } else {
+      this.pageTurnAnim = 0;
+      this.prevPageCanvas = null;
+    }
+
     this.level = level;
     const n = level.gridSize * level.gridSize;
     this.grid = new Array<number>(n).fill(INK_EMPTY);
@@ -376,9 +428,9 @@ export class ChromaPressEngine {
     this.sheetSize = Math.round(Math.min(availW, availH));
     this.sheetX = Math.round((this.width - this.sheetSize) / 2);
     this.sheetY = Math.round(topSpace + (availH - this.sheetSize) / 2);
-    this.gridPad = Math.max(12, Math.round(this.sheetSize * 0.052));
+    this.gridPad = Math.max(14, Math.round(this.sheetSize * 0.056));
     const gSize = this.level?.gridSize ?? 4;
-    this.cellSize = (this.sheetSize - this.gridPad * 2) / gSize;
+    this.cellSize = (this.sheetSize - this.gridPad * 2 - 8) / gSize;
   }
 
   private clientToGridCell(clientX: number, clientY: number): { col: number; row: number } | null {
@@ -390,7 +442,7 @@ export class ChromaPressEngine {
     const x = clientX - rect.left;
     const y = clientY - rect.top;
     const gx = x - (this.sheetX + this.gridPad);
-    const gy = y - (this.sheetY + this.gridPad);
+    const gy = y - (this.sheetY + this.gridPad + 5);
     const inner = this.cellSize * this.level.gridSize;
     if (
       gx < -this.cellSize * 0.35 ||
@@ -637,7 +689,7 @@ export class ChromaPressEngine {
   private cellCenter(col: number, row: number): { x: number; y: number } {
     return {
       x: this.sheetX + this.gridPad + (col + 0.5) * this.cellSize,
-      y: this.sheetY + this.gridPad + (row + 0.5) * this.cellSize,
+      y: this.sheetY + this.gridPad + 5 + (row + 0.5) * this.cellSize,
     };
   }
 
@@ -702,6 +754,12 @@ export class ChromaPressEngine {
     if (this.pressSlamAnim > 0) {
       this.pressSlamAnim = Math.max(0, this.pressSlamAnim - dt * 5.2);
     }
+    if (this.pageTurnAnim > 0) {
+      this.pageTurnAnim = Math.max(0, this.pageTurnAnim - dt * 2.15);
+      if (this.pageTurnAnim === 0) {
+        this.prevPageCanvas = null;
+      }
+    }
     if (this.activeHint) {
       this.activeHint.timer -= dt;
       if (this.activeHint.timer <= 0) this.activeHint = null;
@@ -757,12 +815,14 @@ export class ChromaPressEngine {
       ctx.translate(-cx, -cy);
     }
 
-    this.drawCottonSheet(ctx);
+    this.drawCottonSheet(ctx, true);
     this.drawCells(ctx);
     this.drawMirrorFold(ctx);
     this.drawGhostTargetChips(ctx);
     this.drawHintHighlight(ctx);
     this.drawHoverStampPreview(ctx);
+    this.drawPageTurnOverlay(ctx);
+    this.drawSpiralBinding(ctx);
     this.drawParticles(ctx);
     this.drawTags(ctx);
     ctx.restore();
@@ -770,16 +830,18 @@ export class ChromaPressEngine {
 
   private drawStudioDesk(ctx: CanvasRenderingContext2D): void {
     const p = this.level.palette;
+    // Warm sunlit wooden/kraft sketchbook desk
     ctx.fillStyle = p.deskBg;
     ctx.fillRect(0, 0, this.width, this.height);
 
-    // Subtle architectural drafting mat dot grid
-    ctx.fillStyle = 'rgba(24, 22, 20, 0.08)';
-    const gap = 26;
-    for (let x = gap; x < this.width; x += gap) {
-      for (let y = gap; y < this.height; y += gap) {
-        ctx.fillRect(x, y, 1.4, 1.4);
-      }
+    // Subtle diagonal desk texture lines
+    ctx.strokeStyle = 'rgba(43, 38, 35, 0.032)';
+    ctx.lineWidth = 1;
+    for (let y = 18; y < this.height; y += 24) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(this.width, y);
+      ctx.stroke();
     }
 
     if (this.grainPattern) {
@@ -788,70 +850,300 @@ export class ChromaPressEngine {
     }
   }
 
-  private drawCottonSheet(ctx: CanvasRenderingContext2D): void {
+  private drawCottonSheet(ctx: CanvasRenderingContext2D, withShadow = true): void {
     const p = this.level.palette;
     const x = this.sheetX;
     const y = this.sheetY;
     const s = this.sheetSize;
 
-    // Neo-brutalist Risograph hard-offset studio shadow
-    ctx.fillStyle = p.inkBlack;
-    this.roundRect(ctx, x + 7, y + 7, s, s, 10);
-    ctx.fill();
+    // Stacked notebook paper edges underneath (looks like a thick spiral pad!)
+    if (withShadow) {
+      ctx.fillStyle = 'rgba(43, 38, 35, 0.18)';
+      this.roundRect(ctx, x + 7, y + 9, s, s, 8);
+      ctx.fill();
 
-    // Thick cotton rag paper card
-    ctx.fillStyle = p.paper;
-    this.roundRect(ctx, x, y, s, s, 10);
-    ctx.fill();
+      // Page stack thickness layers
+      ctx.fillStyle = '#ede5d2';
+      ctx.strokeStyle = p.inkBlack;
+      ctx.lineWidth = 1.6;
+      this.roundRect(ctx, x + 4, y + 5, s, s, 7);
+      ctx.fill();
+      ctx.stroke();
 
-    if (this.grainPattern) {
-      ctx.save();
-      this.roundRect(ctx, x, y, s, s, 10);
-      ctx.clip();
-      ctx.fillStyle = this.grainPattern;
-      ctx.fillRect(x, y, s, s);
-      ctx.restore();
-    }
-
-    ctx.strokeStyle = p.inkBlack;
-    ctx.lineWidth = 2.6;
-    this.roundRect(ctx, x, y, s, s, 10);
-    ctx.stroke();
-
-    // Authentic Risograph printer registration crop marks at the 4 corners
-    ctx.strokeStyle = 'rgba(24, 23, 21, 0.35)';
-    ctx.lineWidth = 1.2;
-    const m = 6;
-    const len = 8;
-    const corners = [
-      [x + m, y + m, 1, 1],
-      [x + s - m, y + m, -1, 1],
-      [x + m, y + s - m, 1, -1],
-      [x + s - m, y + s - m, -1, -1],
-    ];
-    for (const [cx, cy, dx, dy] of corners) {
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(cx + dx * len, cy);
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(cx, cy + dy * len);
+      ctx.fillStyle = '#f5eedf';
+      this.roundRect(ctx, x + 2, y + 2.5, s, s, 7);
+      ctx.fill();
       ctx.stroke();
     }
 
-    // Tiny CMY ink registration swatches at top-right margin
-    const swColors = [p.mixes[1], p.mixes[2], p.mixes[4]];
-    swColors.forEach((col, i) => {
-      ctx.fillStyle = col;
-      ctx.fillRect(x + s - 46 + i * 10, y + 5, 6, 4);
-    });
+    // Main ruled notebook sheet
+    ctx.fillStyle = p.paper;
+    this.roundRect(ctx, x, y, s, s, 7);
+    ctx.fill();
+
+    // Clipped ruled lines, red margin line, and paper grain
+    ctx.save();
+    this.roundRect(ctx, x, y, s, s, 7);
+    ctx.clip();
+
+    // Classic light-blue notebook horizontal ruled lines
+    ctx.strokeStyle = 'rgba(59, 130, 246, 0.16)';
+    ctx.lineWidth = 1;
+    const lineGap = Math.max(18, Math.round(this.cellSize * 0.34));
+    for (let ly = y + 26; ly < y + s - 6; ly += lineGap) {
+      ctx.beginPath();
+      ctx.moveTo(x, ly);
+      ctx.lineTo(x + s, ly);
+      ctx.stroke();
+    }
+
+    // Classic vertical red notebook margin line
+    ctx.strokeStyle = 'rgba(239, 68, 68, 0.24)';
+    ctx.lineWidth = 1.4;
+    const marginX = x + Math.max(14, Math.round(this.gridPad * 0.72));
+    ctx.beginPath();
+    ctx.moveTo(marginX, y);
+    ctx.lineTo(marginX, y + s);
+    ctx.stroke();
+
+    if (this.grainPattern) {
+      ctx.fillStyle = this.grainPattern;
+      ctx.fillRect(x, y, s, s);
+    }
+
+    // Tiny subtle dog-eared page corner fold at bottom-right
+    const ear = 14;
+    ctx.fillStyle = '#ebe1cd';
+    ctx.beginPath();
+    ctx.moveTo(x + s - ear, y + s);
+    ctx.lineTo(x + s, y + s - ear);
+    ctx.lineTo(x + s - ear, y + s - ear);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(43, 38, 35, 0.28)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+
+    // Hand-drawn ink border around the notebook page
+    ctx.strokeStyle = p.inkBlack;
+    ctx.lineWidth = 2.4;
+    this.roundRect(ctx, x, y, s, s, 7);
+    ctx.stroke();
+  }
+
+  private drawSpiralBinding(ctx: CanvasRenderingContext2D): void {
+    const p = this.level.palette;
+    const x = this.sheetX;
+    const y = this.sheetY;
+    const s = this.sheetSize;
+    const ringCount = 9;
+    const step = (s - 40) / (ringCount - 1);
+
+    ctx.save();
+    for (let i = 0; i < ringCount; i++) {
+      const rx = x + 20 + i * step;
+      // Punched paper hole
+      ctx.fillStyle = '#6f655a';
+      ctx.beginPath();
+      ctx.arc(rx, y + 9, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = p.inkBlack;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // Metallic curved wire spiral ring looping over top edge
+      ctx.strokeStyle = '#47423e';
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(rx - 2, y + 9);
+      ctx.bezierCurveTo(rx - 7, y - 10, rx + 7, y - 10, rx + 2, y + 2);
+      ctx.stroke();
+
+      // Highlight glint on wire ring
+      ctx.strokeStyle = '#e7e2da';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(rx - 2.5, y - 4);
+      ctx.quadraticCurveTo(rx, y - 7.5, rx + 2, y - 3.5);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawPageTurnOverlay(ctx: CanvasRenderingContext2D): void {
+    if (this.pageTurnAnim <= 0.005 || !this.prevPageCanvas) return;
+
+    const rawT = 1 - this.pageTurnAnim; // 0 -> 1 as page turns left
+    // Smooth cubic ease-in-out
+    const progress = rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+
+    const x = this.sheetX;
+    const y = this.sheetY;
+    const s = this.sheetSize;
+    const foldX = x + s * (1 - progress);
+    const curlW = Math.sin(progress * Math.PI) * s * 0.26;
+
+    // 1. Draw the turning old page clipped to the left of foldX
+    if (foldX > x + 1) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x - 2, y - 2, foldX - x + 2, s + 4);
+      ctx.clip();
+      ctx.drawImage(this.prevPageCanvas, x, y, s, s);
+      ctx.restore();
+    }
+
+    // 2. Soft drop shadow cast onto the fresh new page underneath (to the right of foldX)
+    const shadowW = Math.max(12, curlW * 0.75);
+    ctx.save();
+    this.roundRect(ctx, x, y, s, s, 7);
+    ctx.clip();
+    const shGrad = ctx.createLinearGradient(foldX, 0, foldX + shadowW, 0);
+    shGrad.addColorStop(0, 'rgba(35, 28, 22, 0.34)');
+    shGrad.addColorStop(1, 'rgba(35, 28, 22, 0)');
+    ctx.fillStyle = shGrad;
+    ctx.fillRect(foldX, y, shadowW, s);
+    ctx.restore();
+
+    // 3. Curved cream paper back-of-page curl flap peeling leftward!
+    if (curlW > 2) {
+      const flapLeft = Math.max(x - 16, foldX - curlW);
+      const flapW = foldX - flapLeft;
+      ctx.save();
+      ctx.shadowColor = 'rgba(35, 28, 22, 0.28)';
+      ctx.shadowBlur = 12;
+      ctx.shadowOffsetX = -4;
+
+      const curlGrad = ctx.createLinearGradient(flapLeft, 0, foldX, 0);
+      curlGrad.addColorStop(0, '#efe6d4');
+      curlGrad.addColorStop(0.55, '#fffdf7');
+      curlGrad.addColorStop(1, '#dfd2b8');
+      ctx.fillStyle = curlGrad;
+
+      ctx.beginPath();
+      ctx.moveTo(foldX, y);
+      ctx.quadraticCurveTo(flapLeft + flapW * 0.3, y - 5 * Math.sin(progress * Math.PI), flapLeft, y + 6);
+      ctx.lineTo(flapLeft, y + s - 6);
+      ctx.quadraticCurveTo(flapLeft + flapW * 0.3, y + s + 5 * Math.sin(progress * Math.PI), foldX, y + s);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = 'rgba(43, 38, 35, 0.55)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Draws an authentic multi-stroke wax crayon fill inside a cell!
+   */
+  private drawCrayonFill(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    cw: number,
+    ch: number,
+    val: number,
+    seed: number,
+    alphaScale = 1
+  ): void {
+    const p = this.level.palette;
+    const color = p.mixes[val] ?? p.paper;
+
+    ctx.save();
+    this.roundRect(ctx, cx, cy, cw, ch, 5);
+    ctx.clip();
+
+    // 1. Soft waxy base tint
+    ctx.globalAlpha = 0.78 * alphaScale;
+    ctx.fillStyle = color;
+    ctx.fillRect(cx + 1, cy + 1, cw - 2, ch - 2);
+
+    // 2. Diagonal hand-colored wax crayon scribble strokes (deterministic per cell!)
+    ctx.globalAlpha = 0.92 * alphaScale;
+    ctx.strokeStyle = color;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    const stride = Math.max(5.5, cw * 0.13);
+    ctx.lineWidth = stride * 0.72;
+    ctx.beginPath();
+    let k = 0;
+    for (let d = -ch + 3; d < cw + ch; d += stride) {
+      const wobA = Math.sin(seed * 13.7 + k * 2.1) * 2.2;
+      const wobB = Math.cos(seed * 7.3 + k * 3.4) * 2.2;
+      const x1 = cx + d + wobA;
+      const y1 = cy + 2 + wobB * 0.5;
+      const x2 = cx + d - ch * 0.85 - wobB;
+      const y2 = cy + ch - 2 + wobA * 0.5;
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      k++;
+    }
+    ctx.stroke();
+
+    // 3. Subtle layered cross-hatch wax texture when 2+ crayons are blended!
+    if (val === 3 || val === 5 || val === 6 || val === 7) {
+      ctx.globalAlpha = 0.26 * alphaScale;
+      ctx.strokeStyle = val === 3 ? p.mixes[1] : val === 5 ? p.mixes[4] : val === 6 ? p.mixes[2] : p.mixes[3];
+      ctx.lineWidth = stride * 0.45;
+      ctx.beginPath();
+      for (let d = 3; d < cw + ch; d += stride * 1.45) {
+        ctx.moveTo(cx + d - ch * 0.7, cy + 2);
+        ctx.lineTo(cx + d, cy + ch - 2);
+      }
+      ctx.stroke();
+    }
+
+    // 4. Paper tooth texture showing gently through the wax
+    if (this.crayonToothPattern) {
+      ctx.globalAlpha = 0.85 * alphaScale;
+      ctx.fillStyle = this.crayonToothPattern;
+      ctx.fillRect(cx, cy, cw, ch);
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Hand-drawn graphite pencil box border (subtle organic wobble!).
+   */
+  private drawSketchBox(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    seed: number,
+    strokeStyle: string,
+    lineWidth: number
+  ): void {
+    const j = (n: number) => Math.sin(seed * 19.3 + n * 5.7) * 1.1;
+    ctx.save();
+    ctx.strokeStyle = strokeStyle;
+    ctx.lineWidth = lineWidth;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x + j(1), y + j(2));
+    ctx.lineTo(x + w + j(3), y + j(4));
+    ctx.lineTo(x + w + j(5), y + h + j(6));
+    ctx.lineTo(x + j(7), y + h + j(8));
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
   }
 
   private drawCells(ctx: CanvasRenderingContext2D): void {
     const p = this.level.palette;
     const gSize = this.level.gridSize;
     const gx0 = this.sheetX + this.gridPad;
-    const gy0 = this.sheetY + this.gridPad;
-    const gap = 4;
+    const gy0 = this.sheetY + this.gridPad + 5;
+    const gap = 5;
 
     for (let r = 0; r < gSize; r++) {
       for (let c = 0; c < gSize; c++) {
@@ -864,78 +1156,53 @@ export class ChromaPressEngine {
         const anim = this.cellAnim[idx] ?? 0;
 
         ctx.save();
-        // Bouncy wet-ink soak bloom on freshly stamped cells
         if (anim > 0.01) {
-          const pop = 1 + Math.sin(anim * Math.PI) * 0.08;
+          const pop = 1 + Math.sin(anim * Math.PI) * 0.085;
           ctx.translate(cx + cw / 2, cy + ch / 2);
           ctx.scale(pop, pop);
           ctx.translate(-(cx + cw / 2), -(cy + ch / 2));
         }
 
         if (this.level.fixedMask[idx]) {
-          // Fixed Kraft Paper Stencil Cutout
+          // Hand-cut kraft tape / crossed-out notebook cutout!
           ctx.fillStyle = p.stencilColor;
-          this.roundRect(ctx, cx, cy, cw, ch, 6);
+          this.roundRect(ctx, cx, cy, cw, ch, 4);
           ctx.fill();
 
-          ctx.save();
-          this.roundRect(ctx, cx, cy, cw, ch, 6);
-          ctx.clip();
-          ctx.strokeStyle = 'rgba(24, 23, 21, 0.22)';
-          ctx.lineWidth = 2.2;
-          for (let d = -ch; d < cw + ch; d += 10) {
-            ctx.beginPath();
-            ctx.moveTo(cx + d, cy);
-            ctx.lineTo(cx + d - ch, cy + ch);
-            ctx.stroke();
-          }
-          ctx.restore();
-
-          ctx.strokeStyle = p.inkBlack;
-          ctx.lineWidth = 1.6;
-          this.roundRect(ctx, cx, cy, cw, ch, 6);
+          ctx.strokeStyle = 'rgba(43, 38, 35, 0.38)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(cx + 6, cy + 6);
+          ctx.lineTo(cx + cw - 6, cy + ch - 6);
+          ctx.moveTo(cx + cw - 6, cy + 6);
+          ctx.lineTo(cx + 6, cy + ch - 6);
           ctx.stroke();
+
+          this.drawSketchBox(ctx, cx, cy, cw, ch, idx + 7, p.inkBlack, 1.8);
         } else {
-          // Risograph Ink Cell
-          ctx.fillStyle = p.mixes[val] ?? p.paper;
-          this.roundRect(ctx, cx, cy, cw, ch, 6);
-          ctx.fill();
-
-          // Subtle Risograph halftone dot texture inside inked cells
           if (val > 0) {
-            ctx.save();
-            this.roundRect(ctx, cx, cy, cw, ch, 6);
-            ctx.clip();
-            ctx.fillStyle = val === 7 ? 'rgba(255,255,255,0.08)' : 'rgba(24, 20, 18, 0.08)';
-            const dotStep = 8;
-            for (let dx = 4; dx < cw; dx += dotStep) {
-              for (let dy = 4; dy < ch; dy += dotStep) {
-                ctx.beginPath();
-                ctx.arc(cx + dx, cy + dy, 1.15, 0, Math.PI * 2);
-                ctx.fill();
-              }
-            }
-            ctx.restore();
+            this.drawCrayonFill(ctx, cx, cy, cw, ch, val, idx + this.level.levelNumber * 31, 1);
           }
 
-          ctx.strokeStyle = val > 0 ? 'rgba(24, 23, 21, 0.26)' : 'rgba(24, 23, 21, 0.14)';
-          ctx.lineWidth = val > 0 ? 1.5 : 1.1;
-          this.roundRect(ctx, cx, cy, cw, ch, 6);
-          ctx.stroke();
+          // Hand-sketched graphite pencil grid cell outline
+          this.drawSketchBox(
+            ctx,
+            cx,
+            cy,
+            cw,
+            ch,
+            idx + 1,
+            val > 0 ? 'rgba(43, 38, 35, 0.55)' : 'rgba(43, 38, 35, 0.24)',
+            val > 0 ? 1.7 : 1.2
+          );
 
-          // Peelable Masking Tape Strip overlay!
+          // Peelable Washi / Masking Tape Strip overlay!
           if (this.tape[idx]) {
-            ctx.fillStyle = 'rgba(233, 200, 139, 0.88)';
-            this.roundRect(ctx, cx + 3, cy + 3, cw - 6, ch - 6, 4);
-            ctx.fill();
-            ctx.strokeStyle = p.inkBlack;
-            ctx.lineWidth = 1.4;
-            ctx.setLineDash([4, 3]);
-            this.roundRect(ctx, cx + 3, cy + 3, cw - 6, ch - 6, 4);
-            ctx.stroke();
-            ctx.setLineDash([]);
+            ctx.fillStyle = 'rgba(237, 212, 152, 0.9)';
+            ctx.fillRect(cx + 3, cy + 3, cw - 6, ch - 6);
+            this.drawSketchBox(ctx, cx + 3, cy + 3, cw - 6, ch - 6, idx + 99, p.inkBlack, 1.4);
             ctx.fillStyle = p.inkBlack;
-            ctx.font = '800 9px Inter, system-ui, sans-serif';
+            ctx.font = '700 11px "Patrick Hand", "Comic Sans MS", cursive';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.fillText('TAPE', cx + cw / 2, cy + ch / 2 + 0.5);
@@ -988,7 +1255,7 @@ export class ChromaPressEngine {
     const p = this.level.palette;
     const gSize = this.level.gridSize;
     const gx0 = this.sheetX + this.gridPad;
-    const gy0 = this.sheetY + this.gridPad;
+    const gy0 = this.sheetY + this.gridPad + 5;
 
     for (let r = 0; r < gSize; r++) {
       for (let c = 0; c < gSize; c++) {
@@ -1025,7 +1292,7 @@ export class ChromaPressEngine {
       this.level.mirror
     );
     const gx0 = this.sheetX + this.gridPad;
-    const gy0 = this.sheetY + this.gridPad;
+    const gy0 = this.sheetY + this.gridPad + 5;
     const pulse = 0.55 + 0.45 * Math.sin(this.elapsedTime * 7);
 
     ctx.save();
@@ -1081,7 +1348,7 @@ export class ChromaPressEngine {
 
     const p = this.level.palette;
     const gx0 = this.sheetX + this.gridPad;
-    const gy0 = this.sheetY + this.gridPad;
+    const gy0 = this.sheetY + this.gridPad + 5;
     const seen = new Set<number>();
 
     ctx.save();
@@ -1090,29 +1357,32 @@ export class ChromaPressEngine {
       if (seen.has(idx)) continue;
       seen.add(idx);
 
-      const x = gx0 + f.col * this.cellSize + 2;
-      const y = gy0 + f.row * this.cellSize + 2;
-      const w = this.cellSize - 4;
+      const x = gx0 + f.col * this.cellSize + 2.5;
+      const y = gy0 + f.row * this.cellSize + 2.5;
+      const w = this.cellSize - 5;
 
       if (this.level.fixedMask[idx]) continue;
 
       if (tool.ink === INK_TAPE) {
-        ctx.fillStyle = 'rgba(233, 200, 139, 0.7)';
+        ctx.fillStyle = 'rgba(237, 212, 152, 0.72)';
+        ctx.fillRect(x, y, w, w);
       } else {
         const resVal = preview.nextGrid[idx];
-        ctx.fillStyle = p.mixes[resVal] ?? p.paper;
+        if (resVal > 0) {
+          this.drawCrayonFill(ctx, x, y, w, w, resVal, idx + 41, 0.82);
+        } else {
+          ctx.fillStyle = 'rgba(252, 248, 238, 0.86)';
+          ctx.fillRect(x, y, w, w);
+        }
       }
 
-      ctx.globalAlpha = 0.84;
-      this.roundRect(ctx, x, y, w, w, 6);
-      ctx.fill();
-
-      // Bold wooden-stamp registration outline
-      ctx.globalAlpha = 1;
+      // Sketchy dashed pencil preview outline
       ctx.strokeStyle = p.inkBlack;
-      ctx.lineWidth = 2.6;
-      this.roundRect(ctx, x, y, w, w, 6);
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([5, 3]);
+      this.roundRect(ctx, x, y, w, w, 4);
       ctx.stroke();
+      ctx.setLineDash([]);
 
       // Crisp match check dot when preview matches Target!
       if (!this.level.isSandbox && tool.ink !== INK_TAPE && preview.nextGrid[idx] === this.level.target[idx]) {
@@ -1158,7 +1428,7 @@ export class ChromaPressEngine {
       const alpha = t < 0.2 ? t / 0.2 : 1 - (t - 0.2) / 0.8;
       ctx.save();
       ctx.globalAlpha = Math.max(0, alpha);
-      ctx.font = '900 13px Inter, system-ui, sans-serif';
+      ctx.font = '700 18px "Patrick Hand", "Caveat", "Comic Sans MS", cursive';
       ctx.textAlign = 'center';
       ctx.fillStyle = '#ffffff';
       ctx.strokeStyle = tg.color;
@@ -1198,7 +1468,7 @@ export function renderTargetThumbnail(canvas: HTMLCanvasElement, level: ChromaPo
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const cssSize = 72;
+  const cssSize = 76;
   canvas.width = cssSize * dpr;
   canvas.height = cssSize * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1207,31 +1477,61 @@ export function renderTargetThumbnail(canvas: HTMLCanvasElement, level: ChromaPo
   ctx.fillStyle = p.paper;
   ctx.fillRect(0, 0, cssSize, cssSize);
 
-  const pad = 5;
+  // Faint mini notebook rules
+  ctx.strokeStyle = 'rgba(59, 130, 246, 0.16)';
+  ctx.lineWidth = 0.7;
+  for (let ly = 12; ly < cssSize; ly += 10) {
+    ctx.beginPath();
+    ctx.moveTo(0, ly);
+    ctx.lineTo(cssSize, ly);
+    ctx.stroke();
+  }
+
+  const pad = 6;
   const cell = (cssSize - pad * 2) / level.gridSize;
   for (let r = 0; r < level.gridSize; r++) {
     for (let c = 0; c < level.gridSize; c++) {
       const idx = r * level.gridSize + c;
-      const x = pad + c * cell + 0.8;
-      const y = pad + r * cell + 0.8;
-      const w = cell - 1.6;
+      const x = pad + c * cell + 1;
+      const y = pad + r * cell + 1;
+      const w = cell - 2;
       if (level.fixedMask[idx]) {
         ctx.fillStyle = p.stencilColor;
         ctx.fillRect(x, y, w, w);
-        ctx.strokeStyle = 'rgba(24,23,21,0.35)';
+        ctx.strokeStyle = 'rgba(43, 38, 35, 0.45)';
         ctx.lineWidth = 0.9;
         ctx.beginPath();
-        ctx.moveTo(x, y + w);
-        ctx.lineTo(x + w, y);
+        ctx.moveTo(x + 1.5, y + 1.5);
+        ctx.lineTo(x + w - 1.5, y + w - 1.5);
+        ctx.moveTo(x + w - 1.5, y + 1.5);
+        ctx.lineTo(x + 1.5, y + w - 1.5);
         ctx.stroke();
       } else {
-        ctx.fillStyle = p.mixes[level.target[idx]] ?? p.paper;
-        ctx.fillRect(x, y, w, w);
-        if (level.target[idx] === 0) {
-          ctx.strokeStyle = 'rgba(24,23,21,0.12)';
-          ctx.lineWidth = 0.6;
-          ctx.strokeRect(x, y, w, w);
+        const val = level.target[idx];
+        if (val > 0) {
+          const col = p.mixes[val] ?? p.paper;
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(x, y, w, w);
+          ctx.clip();
+          ctx.globalAlpha = 0.72;
+          ctx.fillStyle = col;
+          ctx.fillRect(x, y, w, w);
+          // Mini diagonal wax crayon strokes
+          ctx.globalAlpha = 0.95;
+          ctx.strokeStyle = col;
+          ctx.lineWidth = Math.max(1.8, w * 0.18);
+          ctx.beginPath();
+          for (let d = -w; d < w * 2; d += Math.max(2.6, w * 0.26)) {
+            ctx.moveTo(x + d, y);
+            ctx.lineTo(x + d - w * 0.7, y + w);
+          }
+          ctx.stroke();
+          ctx.restore();
         }
+        ctx.strokeStyle = val > 0 ? 'rgba(43, 38, 35, 0.4)' : 'rgba(43, 38, 35, 0.16)';
+        ctx.lineWidth = 0.7;
+        ctx.strokeRect(x, y, w, w);
       }
     }
   }

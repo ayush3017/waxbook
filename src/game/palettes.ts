@@ -13,98 +13,98 @@ export interface RisoPalette {
 export const RISO_PALETTES: RisoPalette[] = [
   {
     id: 'tokyo-riso',
-    name: 'Tokyo Riso',
-    deskBg: '#e7dfd0',
-    paper: '#fbf7ef',
-    inkBlack: '#181715',
+    name: 'Classic Crayon Box',
+    deskBg: '#dfd4be',
+    paper: '#fcf8ee',
+    inkBlack: '#2b2623',
     mixes: [
-      '#fbf7ef', // 0: Raw Cotton Paper
-      '#00a6e6', // 1: Riso Cyan (C)
-      '#ff2e85', // 2: Fluo Pink (M)
-      '#5832ff', // 3: Electric Indigo (C+M)
-      '#ffd200', // 4: Sunflower Yellow (Y)
-      '#00b86b', // 5: Riso Emerald (C+Y)
-      '#ff5c1c', // 6: Riso Vermilion (M+Y)
-      '#25222c', // 7: Deep Ink Charcoal (C+M+Y)
+      '#fcf8ee', // 0: Notebook Paper
+      '#1e9ce6', // 1: Sky Crayon (C)
+      '#f24b7c', // 2: Berry Pink Crayon (M)
+      '#6847d6', // 3: Grape Crayon (C+M)
+      '#f7ca18', // 4: Dandelion Crayon (Y)
+      '#2eb85c', // 5: Grass Green Crayon (C+Y)
+      '#f77225', // 6: Tangerine Crayon (M+Y)
+      '#3d3538', // 7: Charcoal Wax (C+M+Y)
     ],
-    tapeColor: '#e9c88b',
-    stencilColor: '#d9ceb8',
+    tapeColor: '#edd498',
+    stencilColor: '#dfd3bc',
   },
   {
     id: 'bauhaus-press',
-    name: 'Bauhaus Press',
-    deskBg: '#e3ddd2',
-    paper: '#f9f5ec',
-    inkBlack: '#141414',
+    name: 'Art Class Pastels',
+    deskBg: '#d9d3c7',
+    paper: '#faf6ed',
+    inkBlack: '#292724',
     mixes: [
-      '#f9f5ec',
-      '#1e6bff', // C: Cobalt
-      '#f22e52', // M: Crimson
-      '#6824cc', // C+M: Plum
-      '#ffcb05', // Y: Ochre
-      '#00a86b', // C+Y: Viridian
-      '#ff6619', // M+Y: Tangelo
-      '#202026', // C+M+Y: Carbon
+      '#faf6ed',
+      '#3b82f6', // C: Cornflower
+      '#f45b69', // M: Watermelon
+      '#7c52d9', // C+M: Lavender Ink
+      '#f5c518', // Y: Buttercup
+      '#28b47b', // C+Y: Mint Leaf
+      '#f97a32', // M+Y: Apricot
+      '#39353c', // C+M+Y: Graphite
     ],
-    tapeColor: '#e2c288',
-    stencilColor: '#d4ccbc',
+    tapeColor: '#e9ce94',
+    stencilColor: '#dad0be',
   },
   {
     id: 'kyoto-matcha',
-    name: 'Kyoto Matcha',
-    deskBg: '#e2e5da',
-    paper: '#f7f7f0',
-    inkBlack: '#1a1e18',
+    name: 'Forest Sketchbook',
+    deskBg: '#d4dacb',
+    paper: '#f8f7ef',
+    inkBlack: '#272e24',
     mixes: [
-      '#f7f7f0',
-      '#00a8a8', // C: Teal
-      '#ff4d6d', // M: Sakura Coral
-      '#6638b6', // C+M: Iris
-      '#ffd426', // Y: Yuzu
-      '#3cb34a', // C+Y: Matcha
-      '#ff7b29', // M+Y: Persimmon
-      '#242a26', // C+M+Y: Sumi
+      '#f8f7ef',
+      '#1aa6a6', // C: River Teal
+      '#ef5d6c', // M: Rosehip
+      '#7249b8', // C+M: Plum
+      '#f4c82c', // Y: Honey
+      '#4ab54e', // C+Y: Moss
+      '#f28230', // M+Y: Persimmon
+      '#353b34', // C+M+Y: Pine Charcoal
     ],
-    tapeColor: '#dfca95',
-    stencilColor: '#ced4c5',
+    tapeColor: '#e5d19b',
+    stencilColor: '#d2d8c8',
   },
   {
     id: 'nordic-print',
-    name: 'Nordic Print',
-    deskBg: '#dce3eb',
-    paper: '#f6f8fb',
-    inkBlack: '#151a24',
+    name: 'Graph Paper Cool',
+    deskBg: '#cfd8e3',
+    paper: '#f7f9fc',
+    inkBlack: '#232a36',
     mixes: [
-      '#f6f8fb',
-      '#0096ff', // C: Fjord Cyan
-      '#ec2986', // M: Berry
-      '#5336e8', // C+M: Ultramarine
-      '#facc15', // Y: Nordic Sun
-      '#10b981', // C+Y: Pine
-      '#f97316', // M+Y: Amber
-      '#1e2433', // C+M+Y: Slate Ink
+      '#f7f9fc',
+      '#1890f0', // C: Marker Blue
+      '#e54288', // M: Berry Pink
+      '#5c47de', // C+M: Royal Violet
+      '#f4c820', // Y: Lemon
+      '#1fb57a', // C+Y: Clover
+      '#f47629', // M+Y: Mandarin
+      '#323847', // C+M+Y: Pencil Lead
     ],
-    tapeColor: '#e5cc99',
-    stencilColor: '#cbd5e1',
+    tapeColor: '#ead39e',
+    stencilColor: '#d3dce8',
   },
   {
     id: 'retro-zine',
-    name: 'Retro Zine',
-    deskBg: '#ebe0ce',
-    paper: '#fcf5e6',
-    inkBlack: '#1b1613',
+    name: 'Kraft Diary',
+    deskBg: '#d8c5a8',
+    paper: '#faf0dc',
+    inkBlack: '#30241c',
     mixes: [
-      '#fcf5e6',
-      '#00b4d8', // C: Aqua
-      '#ff2a6d', // M: Hot Punch
-      '#6d28d9', // C+M: Grape
-      '#ffb703', // Y: Marigold
-      '#22c55e', // C+Y: Acid Mint
-      '#fb5607', // M+Y: Flame
-      '#291f24', // C+M+Y: Espresso
+      '#faf0dc',
+      '#15aabf', // C: Robin Egg
+      '#e8456c', // M: Hibiscus
+      '#7440cc', // C+M: Mulberry
+      '#f5b818', // Y: Marigold
+      '#32b55c', // C+Y: Meadow
+      '#f26722', // M+Y: Rust Orange
+      '#403230', // C+M+Y: Espresso Wax
     ],
-    tapeColor: '#e8c484',
-    stencilColor: '#dfd1b8',
+    tapeColor: '#e8c788',
+    stencilColor: '#e2d0b4',
   },
 ];
 
