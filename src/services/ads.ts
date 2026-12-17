@@ -12,7 +12,7 @@ import {
 // Flip per platform once its PROD_IDS below are filled in.
 const USE_TEST_ADS = {
   ios: false,
-  android: true,
+  android: false,
 } as const;
 
 const ADS_REMOVED_KEY = 'chromapress_ads_removed_v1';
@@ -35,8 +35,8 @@ const TEST_IDS = {
 const PROD_IDS = {
   android: {
     banner: 'REPLACE_WITH_ANDROID_BANNER_ID',
-    interstitial: 'REPLACE_WITH_ANDROID_INTERSTITIAL_ID',
-    rewarded: 'REPLACE_WITH_ANDROID_REWARDED_ID',
+    interstitial: 'ca-app-pub-7995499236973899/4471169299',
+    rewarded: 'ca-app-pub-7995499236973899/4690515352',
   },
   ios: {
     banner: 'REPLACE_WITH_IOS_BANNER_ID',
