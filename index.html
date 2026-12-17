@@ -14,84 +14,81 @@
     <div id="app">
       <canvas id="game"></canvas>
 
-      <header class="studio-top">
-        <button class="proof-badge-btn" id="btn-level-header" title="Open Poster Gallery">
-          <span class="cmy-dots" aria-hidden="true">
-            <i class="dot-c"></i><i class="dot-m"></i><i class="dot-y"></i>
-          </span>
-          <span class="proof-meta">
-            <span class="proof-num" id="level-badge">PRINT 01</span>
-            <span class="proof-title" id="level-subtitle">First Overprint</span>
-          </span>
+      <!-- TOP EDITORIAL MODE SWITCHER + SINGLE STUDIO MENU (No 6-icon top bar!) -->
+      <header class="editorial-bar">
+        <nav class="mode-pills" aria-label="Studio Modes">
+          <button class="mode-pill active" id="btn-levels">POSTERS</button>
+          <button class="mode-pill pill-rush" id="btn-rush">⚡ RUSH</button>
+          <button class="mode-pill pill-daily" id="btn-daily"><span id="daily-btn-label">DAILY</span></button>
+          <button class="mode-pill pill-studio" id="btn-sandbox">STUDIO</button>
+        </nav>
+        <button class="drawer-btn" id="btn-studio-menu" title="Studio Settings & Inks" aria-label="Studio Settings">
+          ☰
         </button>
-
-        <div class="studio-actions">
-          <button class="key-btn key-undo" id="btn-undo" title="Undo Press" aria-label="Undo Press">↶</button>
-          <button class="key-btn key-reset" id="btn-reset" title="Fresh Paper" aria-label="Fresh Paper">↺</button>
-          <button class="key-btn key-hint" id="btn-hint" title="Exact Stamp Hint" aria-label="Hint">◎</button>
-          <button class="key-btn" id="btn-themes" title="Ink Palettes" aria-label="Ink Palettes">◐</button>
-          <button class="key-btn" id="btn-music" title="Studio Music" aria-label="Toggle Music">♫</button>
-          <button class="key-btn" id="btn-sound" title="Sound Effects" aria-label="Toggle Sound">♪</button>
-          <button class="key-btn" id="btn-haptics" title="Haptics" aria-label="Toggle Haptics">≋</button>
-        </div>
       </header>
 
-      <section class="target-strip" id="target-strip">
-        <button class="target-card" id="btn-peek-target" title="Tap to toggle target overlay on paper">
-          <canvas id="target-thumb" width="72" height="72"></canvas>
-          <span class="target-tag" id="peek-label">TARGET · PEEK</span>
+      <!-- HERO EDITORIAL PROOF HEADER: TARGET THUMBNAIL + TITLE + INK-DROP PIPS -->
+      <section class="proof-stage-header" id="target-strip">
+        <button class="target-frame" id="btn-peek-target" title="Tap to toggle target peek on sheet">
+          <canvas id="target-thumb" width="76" height="76"></canvas>
+          <span class="peek-stamp" id="peek-label">PEEK</span>
         </button>
 
-        <div class="telemetry-card">
-          <div class="telemetry-top">
-            <span class="match-label" id="match-label">MATCH 0%</span>
-            <span class="presses-chip" id="presses-chip">PRESSES: 4</span>
+        <div class="editorial-meta">
+          <div class="editorial-title-row">
+            <button class="poster-name-btn" id="btn-level-header" title="Browse All Posters">
+              <span class="edition-no" id="level-badge">NO. 01</span>
+              <span class="edition-name" id="level-subtitle">First Overprint</span>
+              <span class="edition-caret">▾</span>
+            </button>
+            <div class="match-seal" id="match-seal">
+              <span id="match-label">0%</span>
+            </div>
           </div>
-          <div class="match-bar-track">
-            <div class="match-bar-fill" id="match-bar-fill" style="width: 0%"></div>
+
+          <div class="press-meter-row">
+            <span class="meter-caption">INK PRESSES</span>
+            <div class="ink-pips" id="ink-pips"></div>
+            <span class="presses-text" id="presses-chip">4 LEFT</span>
           </div>
-          <div class="studio-tip" id="status-pill">Press Cyan &amp; Yellow overlapping — Cyan + Yellow = Riso Green!</div>
+
+          <div class="studio-note" id="status-pill">Press Cyan &amp; Yellow overlapping — Cyan + Yellow = Riso Green!</div>
         </div>
       </section>
 
-      <footer class="studio-bottom">
-        <div class="rush-bar hidden" id="rush-bar">
-          <div class="rush-chip timer" id="rush-timer">⏱ 60s</div>
-          <div class="rush-chip score" id="rush-score">SCORE 0</div>
-          <div class="rush-chip combo" id="rush-combo">x1</div>
-          <button class="rush-skip-btn" id="btn-rush-skip">SKIP ⏭</button>
+      <!-- SANDBOX COMPACT HEADER (ONLY IN FREE STUDIO MODE) -->
+      <section class="sandbox-header hidden" id="sandbox-bar">
+        <span class="sb-title">FREE PRESS STUDIO</span>
+        <div class="sb-controls">
+          <button class="sb-chip" id="btn-sb-mirror">MIRROR: OFF</button>
+          <button class="sb-chip" id="btn-sb-shape">SHAPE ↻</button>
+          <button class="sb-chip sb-danger" id="btn-sb-clear">CLEAR</button>
+        </div>
+      </section>
+
+      <!-- PRESS RUSH SCORE RIBBON (ONLY IN RUSH MODE) -->
+      <div class="rush-ribbon hidden" id="rush-bar">
+        <span class="rush-cell timer" id="rush-timer">⏱ 60s</span>
+        <span class="rush-cell score" id="rush-score">0 PTS</span>
+        <span class="rush-cell combo" id="rush-combo">x1</span>
+        <button class="rush-skip" id="btn-rush-skip">SKIP ⏭</button>
+      </div>
+
+      <!-- BOTTOM PRINTMAKER'S DESK: RULER ACTION STRIP + CHUNKY STAMP SHELF (No bottom nav!) -->
+      <footer class="print-desk">
+        <div class="ruler-toolbar">
+          <button class="tool-act act-undo" id="btn-undo" title="Undo Last Press">↶ UNDO</button>
+          <button class="tool-act act-reset" id="btn-reset" title="Fresh Paper">↺ FRESH</button>
+          <button class="tool-act act-hint" id="btn-hint" title="Show Exact Stamp Hint">◎ HINT</button>
+          <button class="tool-act act-rotate" id="btn-rotate" title="Rotate Stamp 90°">
+            ↻ <span id="rot-deg">0°</span>
+          </button>
         </div>
 
-        <div class="sandbox-bar hidden" id="sandbox-bar">
-          <button class="sb-btn" id="btn-sb-mirror">MIRROR: OFF</button>
-          <button class="sb-btn" id="btn-sb-shape">SHAPE: CYCLE</button>
-          <button class="sb-btn sb-clear" id="btn-sb-clear">CLEAR PAPER</button>
-        </div>
-
-        <div class="stamp-deck">
-          <div class="stamp-tray" id="stamp-tray"></div>
-          <button class="rotate-lever" id="btn-rotate" title="Rotate Stamp 90°">
-            <span class="rot-icon">↻</span>
-            <span class="rot-deg" id="rot-deg">0°</span>
-          </button>
-        </div>
-
-        <nav class="studio-nav">
-          <button class="nav-btn nav-posters active" id="btn-levels">
-            <span>▣</span><span>POSTERS</span>
-          </button>
-          <button class="nav-btn nav-rush" id="btn-rush">
-            <span>⚡</span><span>RUSH</span>
-          </button>
-          <button class="nav-btn nav-daily" id="btn-daily">
-            <span>☀</span><span id="daily-btn-label">DAILY</span>
-          </button>
-          <button class="nav-btn nav-sandbox" id="btn-sandbox">
-            <span>✦</span><span>STUDIO</span>
-          </button>
-        </nav>
+        <div class="stamp-shelf" id="stamp-tray"></div>
       </footer>
 
+      <!-- VICTORY / OUT OF PRESSES MODAL -->
       <div class="modal-overlay hidden" id="victory-overlay">
         <div class="modal-card victory-card">
           <div class="modal-ribbon"></div>
@@ -110,6 +107,7 @@
         </div>
       </div>
 
+      <!-- GALLERY & STUDIO SETTINGS SHEET -->
       <div class="modal-overlay hidden" id="sheet-overlay">
         <div class="modal-card sheet-card">
           <div class="modal-ribbon"></div>

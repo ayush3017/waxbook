@@ -51,8 +51,9 @@ const btnPeekTarget = document.getElementById('btn-peek-target') as HTMLButtonEl
 const peekLabelEl = document.getElementById('peek-label') as HTMLElement;
 const levelBadgeEl = document.getElementById('level-badge') as HTMLElement;
 const levelSubtitleEl = document.getElementById('level-subtitle') as HTMLElement;
+const matchSealEl = document.getElementById('match-seal') as HTMLElement;
 const matchLabelEl = document.getElementById('match-label') as HTMLElement;
-const matchBarFillEl = document.getElementById('match-bar-fill') as HTMLElement;
+const inkPipsEl = document.getElementById('ink-pips') as HTMLElement;
 const pressesChipEl = document.getElementById('presses-chip') as HTMLElement;
 const statusPillEl = document.getElementById('status-pill') as HTMLElement;
 const stampTrayEl = document.getElementById('stamp-tray') as HTMLElement;
@@ -70,14 +71,11 @@ const btnSbMirror = document.getElementById('btn-sb-mirror') as HTMLButtonElemen
 const btnSbShape = document.getElementById('btn-sb-shape') as HTMLButtonElement;
 const btnSbClear = document.getElementById('btn-sb-clear') as HTMLButtonElement;
 
+const btnStudioMenu = document.getElementById('btn-studio-menu') as HTMLButtonElement;
 const btnLevelHeader = document.getElementById('btn-level-header') as HTMLButtonElement;
 const btnUndo = document.getElementById('btn-undo') as HTMLButtonElement;
 const btnReset = document.getElementById('btn-reset') as HTMLButtonElement;
 const btnHint = document.getElementById('btn-hint') as HTMLButtonElement;
-const btnThemes = document.getElementById('btn-themes') as HTMLButtonElement;
-const btnMusic = document.getElementById('btn-music') as HTMLButtonElement;
-const btnSound = document.getElementById('btn-sound') as HTMLButtonElement;
-const btnHaptics = document.getElementById('btn-haptics') as HTMLButtonElement;
 
 const btnLevels = document.getElementById('btn-levels') as HTMLButtonElement;
 const btnRush = document.getElementById('btn-rush') as HTMLButtonElement;
@@ -121,6 +119,17 @@ let sandboxShapeIdx = 0;
 
 void initAds();
 
+function renderInkPips(maxPresses: number, pressesLeft: number): void {
+  inkPipsEl.innerHTML = '';
+  const total = Math.min(8, maxPresses);
+  for (let i = 0; i < total; i++) {
+    const pip = document.createElement('span');
+    const isRemaining = i < pressesLeft;
+    pip.className = `ink-pip${isRemaining ? '' : ' spent'}${isRemaining && pressesLeft <= 1 ? ' last' : ''}`;
+    inkPipsEl.appendChild(pip);
+  }
+}
+
 function drawStampMiniCanvas(
   mini: HTMLCanvasElement,
   tool: StampTool,
@@ -130,7 +139,7 @@ function drawStampMiniCanvas(
   const ctx = mini.getContext('2d');
   if (!ctx) return;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const sz = 38;
+  const sz = 42;
   mini.width = sz * dpr;
   mini.height = sz * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -149,7 +158,7 @@ function drawStampMiniCanvas(
   }
   const cols = maxC - minC + 1;
   const rows = maxR - minR + 1;
-  const cell = Math.min(11, Math.floor(32 / Math.max(cols, rows)));
+  const cell = Math.min(12, Math.floor(34 / Math.max(cols, rows)));
   const totalW = cols * cell;
   const totalH = rows * cell;
   const ox = Math.floor((sz - totalW) / 2);
@@ -169,7 +178,7 @@ function drawStampMiniCanvas(
     }
     ctx.fillRect(x + 0.8, y + 0.8, cell - 1.6, cell - 1.6);
     ctx.strokeStyle = p.inkBlack;
-    ctx.lineWidth = 1.3;
+    ctx.lineWidth = 1.4;
     ctx.strokeRect(x + 0.8, y + 0.8, cell - 1.6, cell - 1.6);
   }
 }
@@ -202,7 +211,7 @@ function updateRushHud(): void {
   const secs = Math.max(0, Math.ceil(rushTimeLeft));
   rushTimerEl.textContent = `⏱ ${secs}s`;
   rushTimerEl.classList.toggle('urgent', secs <= 10);
-  rushScoreEl.textContent = `SCORE ${rushScore.toLocaleString()}`;
+  rushScoreEl.textContent = `${rushScore.toLocaleString()} PTS`;
   rushComboEl.textContent = rushCombo >= 4 ? `x${rushCombo} 🔥` : `x${rushCombo}`;
   rushComboEl.classList.toggle('fever', rushCombo >= 3);
 }
@@ -291,17 +300,18 @@ function updateNavState(): void {
   rushBarEl.classList.toggle('hidden', !isRush);
   sandboxBarEl.classList.toggle('hidden', !isSandbox);
   targetStripEl.classList.toggle('hidden', isSandbox);
-  btnHint.classList.toggle('hidden', isSandbox || isRush);
+  btnHint.disabled = isSandbox || isRush;
 }
 
 const engine = new ChromaPressEngine(canvas, {
   onStateChanged({ pressesLeft, matchPct, canUndo, selectedToolIndex, rotation }) {
     btnUndo.disabled = !canUndo;
     if (!activeLevel.isSandbox) {
-      matchLabelEl.textContent = `MATCH ${matchPct}%`;
-      matchBarFillEl.style.width = `${matchPct}%`;
-      pressesChipEl.textContent = `PRESSES: ${pressesLeft}`;
+      matchLabelEl.textContent = `${matchPct}%`;
+      matchSealEl.classList.toggle('high', matchPct >= 85);
+      pressesChipEl.textContent = `${pressesLeft} LEFT`;
       pressesChipEl.classList.toggle('low', pressesLeft <= 1);
+      renderInkPips(activeLevel.maxPresses, pressesLeft);
     }
     renderStampTray(selectedToolIndex, rotation);
   },
@@ -358,7 +368,7 @@ const engine = new ChromaPressEngine(canvas, {
     victoryKickerEl.textContent = 'OUT OF PRESSES';
     animateStars(0, false);
     victoryTitleEl.textContent = 'Try a Fresh Sheet!';
-    victoryStatsEl.textContent = 'Tip: Tap TARGET to peek mismatches, or ↶ UNDO anytime';
+    victoryStatsEl.textContent = 'Tip: Tap PEEK on the target card, or ↶ UNDO anytime';
     btnReplay.textContent = 'GALLERY';
     btnNext.textContent = 'FRESH PAPER ↺';
     victoryOverlayEl.classList.remove('hidden');
@@ -378,18 +388,18 @@ function loadPoster(level: ChromaPosterLevel): void {
   }
 
   levelBadgeEl.textContent = level.isRush
-    ? '⚡ PRESS RUSH'
+    ? '⚡ RUSH'
     : level.isSandbox
-      ? 'FREE PRESS'
+      ? 'STUDIO'
       : level.isDaily
-        ? 'DAILY PRINT'
-        : `PRINT ${String(level.levelNumber).padStart(2, '0')}`;
+        ? 'DAILY'
+        : `NO. ${String(level.levelNumber).padStart(2, '0')}`;
   levelSubtitleEl.textContent = level.title;
   statusPillEl.textContent = level.hintText;
 
   engine.setShowGhostOverlay(false);
   btnPeekTarget.classList.remove('peeking');
-  peekLabelEl.textContent = 'TARGET · PEEK';
+  peekLabelEl.textContent = 'PEEK';
 
   victoryOverlayEl.classList.add('hidden');
   closeSheet();
@@ -486,10 +496,58 @@ function openGalleryMap(): void {
   }
 }
 
-function openInkPalettePicker(): void {
+function openStudioDrawer(): void {
   playUiTap();
   triggerUiTap();
-  openSheet('Risograph Ink Sets');
+  openSheet('Studio & Ink Sets');
+
+  sheetBodyEl.innerHTML = '';
+
+  const audioHeader = document.createElement('div');
+  audioHeader.className = 'drawer-section-title';
+  audioHeader.textContent = 'AUDIO & HAPTICS';
+
+  const toggles = document.createElement('div');
+  toggles.className = 'settings-toggles';
+
+  const makeToggle = (icon: string, label: string, active: boolean, onClick: () => void) => {
+    const b = document.createElement('button');
+    b.className = `toggle-tile${active ? '' : ' off'}`;
+    b.innerHTML = `<span class="toggle-icon">${icon}</span><span>${label}</span><span>${active ? 'ON' : 'OFF'}</span>`;
+    b.addEventListener('click', () => {
+      onClick();
+      openStudioDrawer();
+    });
+    return b;
+  };
+
+  toggles.append(
+    makeToggle('♫', 'MUSIC', isMusicEnabled(), () => {
+      unlockAudio();
+      setMusicEnabled(!isMusicEnabled());
+      playUiTap();
+      triggerUiTap();
+    }),
+    makeToggle('♪', 'SFX', isSoundEnabled(), () => {
+      unlockAudio();
+      const next = !isSoundEnabled();
+      setSoundEnabled(next);
+      void setAdsMuted(!next);
+      triggerUiTap();
+      if (next) playUiTap();
+    }),
+    makeToggle('≋', 'HAPTICS', isHapticsEnabled(), () => {
+      unlockAudio();
+      const next = !isHapticsEnabled();
+      setHapticsEnabled(next);
+      playUiTap();
+      if (next) triggerUiTap();
+    })
+  );
+
+  const inkHeader = document.createElement('div');
+  inkHeader.className = 'drawer-section-title';
+  inkHeader.textContent = 'RISOGRAPH INK PALETTES';
 
   const list = document.createElement('div');
   list.className = 'theme-list';
@@ -531,19 +589,24 @@ function openInkPalettePicker(): void {
       if (!activeLevel.isSandbox) renderTargetThumbnail(targetThumbEl, activeLevel);
       const st = engine.getCurrentState();
       renderStampTray(st.selectedToolIndex, st.rotation);
-      openInkPalettePicker();
+      openStudioDrawer();
     });
     list.appendChild(row);
   });
 
-  sheetBodyEl.innerHTML = '';
-  sheetBodyEl.appendChild(list);
+  sheetBodyEl.append(audioHeader, toggles, inkHeader, list);
 }
 
 // Event bindings
+btnStudioMenu.addEventListener('click', openStudioDrawer);
 btnLevelHeader.addEventListener('click', openGalleryMap);
-btnLevels.addEventListener('click', openGalleryMap);
-btnThemes.addEventListener('click', openInkPalettePicker);
+btnLevels.addEventListener('click', () => {
+  if (activeLevel.isDaily || activeLevel.isSandbox || activeLevel.isRush) {
+    loadPoster(getChromaPosterLevel(save.currentLevel, save.themeId));
+  } else {
+    openGalleryMap();
+  }
+});
 
 btnUndo.addEventListener('click', () => engine.undo());
 
@@ -563,10 +626,11 @@ btnPeekTarget.addEventListener('click', () => {
   const next = !engine.isGhostOverlayActive();
   engine.setShowGhostOverlay(next);
   btnPeekTarget.classList.toggle('peeking', next);
-  peekLabelEl.textContent = next ? 'PEEKING ON' : 'TARGET · PEEK';
+  peekLabelEl.textContent = next ? 'ON' : 'PEEK';
 });
 
 btnHint.addEventListener('click', async () => {
+  if (btnHint.disabled) return;
   unlockAudio();
   triggerUiTap();
   if (!canAccessOnlineFeature()) {
@@ -649,34 +713,6 @@ btnSbShape.addEventListener('click', () => {
 });
 
 btnSbClear.addEventListener('click', () => engine.clearSandboxSheet());
-
-btnMusic.addEventListener('click', () => {
-  unlockAudio();
-  const next = !isMusicEnabled();
-  setMusicEnabled(next);
-  btnMusic.classList.toggle('muted', !next);
-  playUiTap();
-  triggerUiTap();
-});
-
-btnSound.addEventListener('click', () => {
-  unlockAudio();
-  const next = !isSoundEnabled();
-  setSoundEnabled(next);
-  void setAdsMuted(!next);
-  btnSound.classList.toggle('muted', !next);
-  triggerUiTap();
-  if (next) playUiTap();
-});
-
-btnHaptics.addEventListener('click', () => {
-  unlockAudio();
-  const next = !isHapticsEnabled();
-  setHapticsEnabled(next);
-  btnHaptics.classList.toggle('muted', !next);
-  playUiTap();
-  if (next) triggerUiTap();
-});
 
 btnReplay.addEventListener('click', () => {
   unlockAudio();
