@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect width="1024" height="1024" fill="#dfd4be"/>
+
+  <!-- Stacked Notebook Page Shadow -->
+  <rect x="172" y="196" width="700" height="710" rx="34" fill="#2b2623" opacity="0.22"/>
+  <rect x="156" y="182" width="700" height="710" rx="32" fill="#ede4d0" stroke="#2b2623" stroke-width="14"/>
+
+  <!-- Main Ruled Cream Notebook Page -->
+  <rect x="140" y="166" width="700" height="710" rx="32" fill="#fcf8ee" stroke="#2b2623" stroke-width="16"/>
+
+  <!-- Ruled Blue Lines & Red Margin -->
+  <g stroke="#3b82f6" stroke-width="5" opacity="0.22">
+    <line x1="156" y1="300" x2="824" y2="300"/>
+    <line x1="156" y1="385" x2="824" y2="385"/>
+    <line x1="156" y1="470" x2="824" y2="470"/>
+    <line x1="156" y1="555" x2="824" y2="555"/>
+    <line x1="156" y1="640" x2="824" y2="640"/>
+    <line x1="156" y1="725" x2="824" y2="725"/>
+    <line x1="156" y1="810" x2="824" y2="810"/>
+  </g>
+  <line x1="230" y1="176" x2="230" y2="866" stroke="#ef4444" stroke-width="7" opacity="0.32"/>
+
+  <!-- Metallic Top Spiral Wire Rings -->
+  <g stroke-linecap="round">
+    <circle cx="250" cy="212" r="20" fill="#6f655a" stroke="#2b2623" stroke-width="7"/>
+    <path d="M240 212 C222 108 278 108 260 176" fill="none" stroke="#3f3a36" stroke-width="18"/>
+    <circle cx="370" cy="212" r="20" fill="#6f655a" stroke="#2b2623" stroke-width="7"/>
+    <path d="M360 212 C342 108 398 108 380 176" fill="none" stroke="#3f3a36" stroke-width="18"/>
+    <circle cx="490" cy="212" r="20" fill="#6f655a" stroke="#2b2623" stroke-width="7"/>
+    <path d="M480 212 C462 108 518 108 500 176" fill="none" stroke="#3f3a36" stroke-width="18"/>
+    <circle cx="610" cy="212" r="20" fill="#6f655a" stroke="#2b2623" stroke-width="7"/>
+    <path d="M600 212 C582 108 638 108 620 176" fill="none" stroke="#3f3a36" stroke-width="18"/>
+    <circle cx="730" cy="212" r="20" fill="#6f655a" stroke="#2b2623" stroke-width="7"/>
+    <path d="M720 212 C702 108 758 108 740 176" fill="none" stroke="#3f3a36" stroke-width="18"/>
+  </g>
+
+  <!-- Overlapping Wax Crayon Color-Mix Blocks (Sky + Yellow = Green, Pink + Yellow = Orange, Sky + Pink = Grape) -->
+  <!-- Sky Blue Crayon Block -->
+  <rect x="260" y="310" width="250" height="250" rx="18" fill="#1e9ce6" stroke="#2b2623" stroke-width="14"/>
+  <!-- Sunflower Yellow Crayon Block -->
+  <rect x="440" y="370" width="270" height="270" rx="18" fill="#f7ca18" stroke="#2b2623" stroke-width="14"/>
+  <!-- Berry Pink Crayon Block -->
+  <rect x="315" y="510" width="265" height="250" rx="18" fill="#f24b7c" stroke="#2b2623" stroke-width="14"/>
+
+  <!-- Crisp Overprint Blend Regions -->
+  <!-- Sky + Yellow = Crayon Green -->
+  <rect x="440" y="370" width="70" height="190" fill="#2eb85c"/>
+  <!-- Sky + Pink = Crayon Grape -->
+  <rect x="315" y="510" width="195" height="50" fill="#6847d6"/>
+  <!-- Yellow + Pink = Crayon Tangerine -->
+  <rect x="440" y="510" width="140" height="130" fill="#f77225"/>
+  <!-- Triple Overlap = Charcoal Wax -->
+  <rect x="440" y="510" width="70" height="50" fill="#3d3538"/>
+
+  <!-- Hand-drawn Crayon Diagonal Texture Strokes across blocks -->
+  <g stroke="#fcf8ee" stroke-width="8" stroke-linecap="round" opacity="0.22">
+    <line x1="285" y1="340" x2="365" y2="420"/>
+    <line x1="325" y1="330" x2="415" y2="420"/>
+    <line x1="560" y1="400" x2="675" y2="515"/>
+    <line x1="590" y1="460" x2="680" y2="550"/>
+    <line x1="345" y1="620" x2="425" y2="700"/>
+    <line x1="460" y1="540" x2="555" y2="635"/>
+  </g>
+
+  <!-- Crisp Re-stroked Hand-Drawn Outlines over overlaps -->
+  <rect x="260" y="310" width="250" height="250" rx="18" fill="none" stroke="#2b2623" stroke-width="14"/>
+  <rect x="440" y="370" width="270" height="270" rx="18" fill="none" stroke="#2b2623" stroke-width="14"/>
+  <rect x="315" y="510" width="265" height="250" rx="18" fill="none" stroke="#2b2623" stroke-width="14"/>
+
+  <!-- Cute Dog-Eared Page Corner Curl -->
+  <path d="M745 876 L840 781 L745 781 Z" fill="#e8ddc5" stroke="#2b2623" stroke-width="12" stroke-linejoin="round"/>
+</svg>

@@ -15,8 +15,8 @@ export interface SaveData {
 
 const SAVE_KEY = 'chromapress_save_v1';
 
-// Unlock all 30 handcrafted posters during playtesting; flip to 1 before store packaging.
-const INITIAL_UNLOCKED_LEVEL = 30;
+// Start new players cleanly on Page 01 for store release
+const INITIAL_UNLOCKED_LEVEL = 1;
 
 const DEFAULT_SAVE: SaveData = {
   currentLevel: 1,

@@ -4,5 +4,24 @@ dist/
 *.log
 .env
 .env.local
-android/
-ios/
+
+# Android build artifacts (keep android/ native project tracked)
+android/.gradle/
+android/local.properties
+android/build/
+android/app/build/
+android/capacitor-cordova-android-plugins/build/
+android/.idea/
+android/app/src/main/assets/public/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# iOS build artifacts (keep ios/ native project tracked)
+ios/DerivedData/
+ios/App/build/
+ios/App/App/public/
+ios/App/Pods/
+*.ipa
+*.xcarchive

@@ -1,24 +1,19 @@
-# Chroma Press
+# Waxbook
 
-A tactile risograph overprint and color-mixing puzzle game for mobile (iOS & Android via Capacitor).
+A hand-drawn spiral notebook & wax crayon color-mixing puzzle game for mobile (iOS & Android via Capacitor).
 
 ## Core Concept
-Match bold, minimalist geometric poster targets using limited stamps of translucent risograph inks (Cyan, Magenta, Yellow, Fluorescent Coral). Rotate, align, mask, and press stamps onto textured cotton paper so overlapping colors multiply into exact target palettes.
+Match taped crayon sketchbook goals by stamping and overlapping translucent wax crayons (Sky Blue, Berry Pink, Dandelion Yellow) on ruled spiral notebook paper. Overlap crayons to blend Crayon Green, Tangerine, Grape, and Charcoal; shield areas with masking tape & stencils; carve cutouts with the pink rubber eraser; and double-stamp across notebook fold mirrors — complete with a physical page-turn animation between puzzles.
 
-## Planned Haptic Map
-| Event | Haptic Cue | Audio Pairing |
-|---|---|---|
-| Rotating a stamp block | Crisp selection tick per 15°/45° detent | Wooden block click |
-| Rolling ink onto stamp | Soft rhythmic low rumble | Rubber brayer roll |
-| Pressing stamp onto paper | Weighted heavy hydraulic *thump* | Deep matte stamp thud |
-| Lifting stencil / mask | Quick light crisp release | Dry paper peel rustle |
-| Poster match complete | Success notification | Warm analog synth chord |
+## Features
+- **30 Handcrafted Pages + Infinite Chapters** across 4 modes (**Pages**, **⚡ Rush**, **Daily**, **✎ Doodle**)
+- **Realistic Page-Turn Flip Animation & Audio** when turning to the next puzzle
+- **5 Crayon Box Palettes** + handwritten notebook UI
+- **Tactile Haptics & Procedural Audio** (`@capacitor/haptics` + WebAudio synth)
+- **Offline-Friendly AdMob** (`@capacitor-community/admob` — core pages & Doodle work offline; Hints, Daily, and Rush require internet unless Ad-Free)
 
 ## Stack & Commands
-- **Frontend:** Vite + TypeScript + HTML5 Canvas (`multiply` overprint blending + paper grain)
-- **Mobile Wrapper:** Capacitor (`@capacitor/haptics`, `@capacitor-community/admob`)
+- **Frontend:** Vite + TypeScript + HTML5 Canvas
 - **Dev server:** `npm install && npm run dev`
-- **Native mobile setup (when ready):**
-  - `npm install @capacitor/android && npx cap add android`
-  - `npm install @capacitor/ios && npx cap add ios`
-  - `npm run cap:sync`
+- **Build & Sync Native:** `npm run cap:sync`
+- **Open Xcode / Android Studio:** `npm run cap:ios` / `npm run cap:android`
