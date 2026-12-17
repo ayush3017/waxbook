@@ -399,7 +399,13 @@ export class ChromaPressEngine {
       return null;
     }
 
-    // Center the stamp's rotated bounding box under the pointer/thumb, then clamp inside the paper!
+    // Map pointer cleanly to the exact discrete grid cell (zero half-cell jitter!):
+    // - Even width/height stamps align their top/left edge to the tapped cell
+    // - Odd width/height stamps align their exact center to the tapped cell
+    // Then clamp inside the cotton sheet so no stamp ever clips off the edge!
+    const cellCol = Math.max(0, Math.min(this.level.gridSize - 1, Math.floor(gx / this.cellSize)));
+    const cellRow = Math.max(0, Math.min(this.level.gridSize - 1, Math.floor(gy / this.cellSize)));
+
     const offsets = getRotatedOffsets(tool.shape, this.rotation);
     let minDc = Infinity;
     let maxDc = -Infinity;
@@ -411,12 +417,11 @@ export class ChromaPressEngine {
       if (o.dr < minDr) minDr = o.dr;
       if (o.dr > maxDr) maxDr = o.dr;
     }
-    const centerDc = (minDc + maxDc) / 2;
-    const centerDr = (minDr + maxDr) / 2;
-    const fCol = gx / this.cellSize - 0.5;
-    const fRow = gy / this.cellSize - 0.5;
-    const rawCol = Math.round(fCol - centerDc);
-    const rawRow = Math.round(fRow - centerDr);
+
+    const spanC = maxDc - minDc + 1;
+    const spanR = maxDr - minDr + 1;
+    const rawCol = spanC % 2 === 0 ? cellCol - minDc : cellCol - Math.floor((minDc + maxDc) / 2);
+    const rawRow = spanR % 2 === 0 ? cellRow - minDr : cellRow - Math.floor((minDr + maxDr) / 2);
 
     return clampAnchorToSheet(tool.shape, rawCol, rawRow, this.rotation, this.level.gridSize);
   }
