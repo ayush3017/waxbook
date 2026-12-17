@@ -18,7 +18,9 @@ import {
 } from '../services/haptics';
 import {
   applyStampToSheet,
+  clampAnchorToSheet,
   computeMatchPercent,
+  getRotatedOffsets,
   getStampFootprint,
   gridsMatch,
   INK_BLEACH,
@@ -245,6 +247,19 @@ export class ChromaPressEngine {
     if (!this.level || this.cleared) return;
     unlockAudio();
     this.rotation = ((this.rotation + 1) % 4) as 0 | 1 | 2 | 3;
+    // Keep hovered stamp cleanly clamped inside the sheet after rotating
+    if (this.hoverCell) {
+      const tool = this.level.tools[this.selectedToolIndex];
+      if (tool) {
+        this.hoverCell = clampAnchorToSheet(
+          tool.shape,
+          this.hoverCell.col,
+          this.hoverCell.row,
+          this.rotation,
+          this.level.gridSize
+        );
+      }
+    }
     playBlockRotate();
     triggerBlockRotate();
     this.emitState();
@@ -366,18 +381,44 @@ export class ChromaPressEngine {
 
   private clientToGridCell(clientX: number, clientY: number): { col: number; row: number } | null {
     if (!this.level) return null;
+    const tool = this.level.tools[this.selectedToolIndex];
+    if (!tool) return null;
+
     const rect = this.canvas.getBoundingClientRect();
     const x = clientX - rect.left;
     const y = clientY - rect.top;
     const gx = x - (this.sheetX + this.gridPad);
     const gy = y - (this.sheetY + this.gridPad);
     const inner = this.cellSize * this.level.gridSize;
-    if (gx < -this.cellSize * 0.35 || gy < -this.cellSize * 0.35 || gx > inner + this.cellSize * 0.35 || gy > inner + this.cellSize * 0.35) {
+    if (
+      gx < -this.cellSize * 0.35 ||
+      gy < -this.cellSize * 0.35 ||
+      gx > inner + this.cellSize * 0.35 ||
+      gy > inner + this.cellSize * 0.35
+    ) {
       return null;
     }
-    const col = Math.max(0, Math.min(this.level.gridSize - 1, Math.floor(gx / this.cellSize)));
-    const row = Math.max(0, Math.min(this.level.gridSize - 1, Math.floor(gy / this.cellSize)));
-    return { col, row };
+
+    // Center the stamp's rotated bounding box under the pointer/thumb, then clamp inside the paper!
+    const offsets = getRotatedOffsets(tool.shape, this.rotation);
+    let minDc = Infinity;
+    let maxDc = -Infinity;
+    let minDr = Infinity;
+    let maxDr = -Infinity;
+    for (const o of offsets) {
+      if (o.dc < minDc) minDc = o.dc;
+      if (o.dc > maxDc) maxDc = o.dc;
+      if (o.dr < minDr) minDr = o.dr;
+      if (o.dr > maxDr) maxDr = o.dr;
+    }
+    const centerDc = (minDc + maxDc) / 2;
+    const centerDr = (minDr + maxDr) / 2;
+    const fCol = gx / this.cellSize - 0.5;
+    const fRow = gy / this.cellSize - 0.5;
+    const rawCol = Math.round(fCol - centerDc);
+    const rawRow = Math.round(fRow - centerDr);
+
+    return clampAnchorToSheet(tool.shape, rawCol, rawRow, this.rotation, this.level.gridSize);
   }
 
   private updateHover(clientX: number, clientY: number): void {
@@ -397,6 +438,10 @@ export class ChromaPressEngine {
 
     const tool = this.level.tools[this.selectedToolIndex];
     if (!tool) return;
+
+    const clamped = clampAnchorToSheet(tool.shape, col, row, this.rotation, this.level.gridSize);
+    col = clamped.col;
+    row = clamped.row;
 
     this.history.push({
       grid: this.grid.slice(),
@@ -999,21 +1044,29 @@ export class ChromaPressEngine {
     const tool = this.level.tools[this.selectedToolIndex];
     if (!tool) return;
 
+    const clamped = clampAnchorToSheet(
+      tool.shape,
+      this.hoverCell.col,
+      this.hoverCell.row,
+      this.rotation,
+      this.level.gridSize
+    );
+
     const preview = applyStampToSheet(
       this.grid,
       this.tape,
       this.level.fixedMask,
       this.level.gridSize,
       tool,
-      this.hoverCell.col,
-      this.hoverCell.row,
+      clamped.col,
+      clamped.row,
       this.rotation,
       this.level.mirror
     );
     const footprint = getStampFootprint(
       tool,
-      this.hoverCell.col,
-      this.hoverCell.row,
+      clamped.col,
+      clamped.row,
       this.rotation,
       this.level.gridSize,
       this.level.mirror

@@ -173,6 +173,37 @@ export function getRotatedOffsets(shape: StampShapeId, rot: 0 | 1 | 2 | 3): Stam
   });
 }
 
+/**
+ * Clamps a stamp's anchor (col, row) so the entire wooden stamp block stays cleanly
+ * inside the [0, gridSize - 1] cotton sheet — never clipping half a stamp off the edge!
+ */
+export function clampAnchorToSheet(
+  shape: StampShapeId,
+  anchorCol: number,
+  anchorRow: number,
+  rot: 0 | 1 | 2 | 3,
+  gridSize: number
+): { col: number; row: number } {
+  const offsets = getRotatedOffsets(shape, rot);
+  let minDc = Infinity;
+  let maxDc = -Infinity;
+  let minDr = Infinity;
+  let maxDr = -Infinity;
+  for (const o of offsets) {
+    if (o.dc < minDc) minDc = o.dc;
+    if (o.dc > maxDc) maxDc = o.dc;
+    if (o.dr < minDr) minDr = o.dr;
+    if (o.dr > maxDr) maxDr = o.dr;
+  }
+  const minCol = Math.max(0, -minDc);
+  const maxCol = Math.min(gridSize - 1, gridSize - 1 - maxDc);
+  const minRow = Math.max(0, -minDr);
+  const maxRow = Math.min(gridSize - 1, gridSize - 1 - maxDr);
+  const col = minCol <= maxCol ? Math.max(minCol, Math.min(maxCol, anchorCol)) : anchorCol;
+  const row = minRow <= maxRow ? Math.max(minRow, Math.min(maxRow, anchorRow)) : anchorRow;
+  return { col, row };
+}
+
 export interface StampedCellEffect {
   col: number;
   row: number;
@@ -1055,9 +1086,16 @@ function buildProceduralPoster(
     // Try up to 12 placements to pick one that visibly transforms >= 2 cells
     let bestStep: SolutionStep | null = null;
     for (let attempt = 0; attempt < 12; attempt++) {
-      const col = Math.floor(rand() * gridSize);
-      const row = Math.floor(rand() * gridSize);
       const rot = (Math.floor(rand() * 4) as 0 | 1 | 2 | 3);
+      const clamped = clampAnchorToSheet(
+        tool.shape,
+        Math.floor(rand() * gridSize),
+        Math.floor(rand() * gridSize),
+        rot,
+        gridSize
+      );
+      const col = clamped.col;
+      const row = clamped.row;
       const res = applyStampToSheet(grid, tape, fixedMask, gridSize, tool, col, row, rot, mirror);
       let changed = 0;
       for (let i = 0; i < grid.length; i++) {
@@ -1139,9 +1177,16 @@ export function getPressRushPoster(stageIndex: number, preferredThemeId = 'auto'
 
   for (let s = 0; s < 2; s++) {
     for (let tries = 0; tries < 10; tries++) {
-      const col = 1 + Math.floor(rand() * 2);
-      const row = 1 + Math.floor(rand() * 2);
       const rot = (Math.floor(rand() * 4) as 0 | 1 | 2 | 3);
+      const clamped = clampAnchorToSheet(
+        tools[s].shape,
+        1 + Math.floor(rand() * 2),
+        1 + Math.floor(rand() * 2),
+        rot,
+        gridSize
+      );
+      const col = clamped.col;
+      const row = clamped.row;
       const res = applyStampToSheet(grid, tape, fixedMask, gridSize, tools[s], col, row, rot, mirror);
       if (res.touchedCells.length >= 2) {
         solution.push({ toolIndex: s, col, row, rot });
