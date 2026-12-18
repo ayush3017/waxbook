@@ -85,6 +85,8 @@ The browser game is ad-free. **Remove ads** explains what the one-time purchase 
 
 ## AdMob
 
+The Privacy Policy link is always available in the menu. On mobile, Google UMP determines whether to show **Ad privacy options**. Waxbook checks this separately from permission to request ads. A failed check offers a retry. The ad SDK starts only when UMP allows ad requests. After closing the privacy form, Waxbook checks again before loading ads. On an ad-free install the game skips ad setup.
+
 The [iOS Info.plist](ios/App/App/Info.plist) and [Android manifest](android/app/src/main/AndroidManifest.xml) contain the AdMob app IDs (`~`). Each platform’s interstitial and rewarded unit IDs (`/`) are in [adUnits.ts](src/services/adUnits.ts). Both extra hints and the Sunshine cover use the rewarded unit. Waxbook does not display banners.
 
 Run `npm run cap:sync` after changing IDs. Debug builds use [Google’s iOS demo units](https://developers.google.com/admob/ios/test-ads) and [Android demo units](https://developers.google.com/admob/android/test-ads). Release builds use live units. Register test devices before testing live units. The browser preview is ad-free.

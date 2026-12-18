@@ -970,6 +970,9 @@ button:focus-visible {
   border-radius: var(--sketch-radius);
   background: #fff9e7;
 }
+.privacy-section {
+  margin: 16px 0;
+}
 .privacy-links .paper-btn,
 .rush-actions .paper-btn,
 .store .paper-btn {

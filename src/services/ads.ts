@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import {
   AdMob,
+  type AdmobConsentInfo,
   AdmobConsentStatus,
   BannerAdPosition,
   BannerAdSize,
@@ -22,8 +23,11 @@ const INTERSTITIAL_MIN_COOLDOWN_MS = 90_000;
 const INTERSTITIAL_LEVEL_CADENCE = 4;
 
 let initialized = false;
+let consent: AdmobConsentInfo | undefined;
+let openingPrivacy = false;
+let privacyFormFailed = false;
 let onlineListenerBound = false;
-let nonPersonalizedAds = false;
+let nonPersonalizedAds = platform === 'ios';
 let desiredMuted = false;
 let interstitialReady = false;
 let interstitialLoading = false;
@@ -53,6 +57,25 @@ const protectFirstSession = firstVisit();
 
 let adFree = cachedAdFree();
 
+export const adPrivacyEvents = new EventTarget();
+function privacyChanged() {
+  adPrivacyEvents.dispatchEvent(new Event('change'));
+}
+
+export function adPrivacyState() {
+  if (adFree) return 'ad-free';
+  if (!isOnline()) return 'offline';
+  if (openingPrivacy) return 'opening';
+  if (starting) return 'checking';
+  if (consent?.privacyOptionsRequirementStatus === 'NOT_REQUIRED') return 'not-required';
+  if (consent?.privacyOptionsRequirementStatus === 'REQUIRED') return privacyFormFailed ? 'failed' : 'ready';
+  return 'unavailable';
+}
+
+function canLoadAds() {
+  return initialized && consent?.canRequestAds === true && !openingPrivacy && !adFree && isOnline();
+}
+
 export function isAdsRemoved(): boolean {
   return adFree;
 }
@@ -68,6 +91,7 @@ function cachedAdFree(): boolean {
 export async function setAdsRemoved(removed: boolean): Promise<void> {
   if (adFree === removed) return;
   adFree = removed;
+  privacyChanged();
   try {
     localStorage.setItem(ADS_REMOVED_KEY, removed ? '1' : '0');
   } catch {
@@ -75,7 +99,7 @@ export async function setAdsRemoved(removed: boolean): Promise<void> {
   }
   if (removed) {
     await removeBanner();
-  } else if (!initialized) {
+  } else if (!initialized || !consent?.canRequestAds) {
     await initAds();
   } else if (!protectFirstSession) {
     void preloadInterstitial();
@@ -93,31 +117,46 @@ export async function setAdsMuted(muted: boolean): Promise<void> {
 }
 
 export async function openPrivacyOptions(): Promise<void> {
-  if (!Capacitor.isNativePlatform() || !initialized) return;
+  const state = adPrivacyState();
+  if (state !== 'ready' && state !== 'failed') return;
+  openingPrivacy = true;
+  privacyFormFailed = false;
+  privacyChanged();
   try {
     await AdMob.showPrivacyOptionsForm();
+    // The native form returns no consent snapshot. Recheck before requesting new ads.
+    consent = undefined;
+    interstitialReady = rewardedReady = false;
   } catch (err) {
+    privacyFormFailed = true;
     console.warn('[AdMob] privacy options unavailable:', err);
+  } finally {
+    openingPrivacy = false;
   }
+  if (privacyFormFailed) privacyChanged();
+  else await initAds();
 }
 
-async function runConsentAndTrackingFlow(): Promise<void> {
-  try {
-    if (Capacitor.getPlatform() === 'ios') {
+async function checkConsent(): Promise<void> {
+  consent = undefined;
+  privacyFormFailed = false;
+  if (platform === 'ios') {
+    try {
       const tracking = await AdMob.trackingAuthorizationStatus();
       if (tracking.status === 'notDetermined') {
         await AdMob.requestTrackingAuthorization();
       }
       const updated = await AdMob.trackingAuthorizationStatus();
       nonPersonalizedAds = updated.status !== 'authorized';
+    } catch (err) {
+      nonPersonalizedAds = true;
+      console.warn('[AdMob] tracking status unavailable:', err);
     }
-
-    const consentInfo = await AdMob.requestConsentInfo();
-    if (consentInfo.isConsentFormAvailable && consentInfo.status === AdmobConsentStatus.REQUIRED) {
-      await AdMob.showConsentForm();
-    }
-  } catch (err) {
-    console.warn('[AdMob] consent/ATT step skipped:', err);
+  }
+  if (adFree) return;
+  consent = await AdMob.requestConsentInfo();
+  if (!adFree && consent.isConsentFormAvailable && consent.status === AdmobConsentStatus.REQUIRED) {
+    consent = await AdMob.showConsentForm();
   }
 }
 
@@ -150,7 +189,7 @@ function attachAdLifecycleListeners(): void {
 }
 
 export async function preloadInterstitial(): Promise<void> {
-  if (!Capacitor.isNativePlatform() || !initialized || isAdsRemoved()) return;
+  if (!canLoadAds()) return;
   if (interstitialReady || interstitialLoading) return;
 
   interstitialLoading = true;
@@ -168,7 +207,7 @@ export async function preloadInterstitial(): Promise<void> {
 }
 
 export async function preloadRewarded(): Promise<void> {
-  if (!Capacitor.isNativePlatform() || !initialized || isAdsRemoved()) return;
+  if (!canLoadAds()) return;
   if (rewardedReady || rewardedLoading) return;
 
   rewardedLoading = true;
@@ -188,9 +227,12 @@ export async function preloadRewarded(): Promise<void> {
 // A reward request or ownership refresh during launch must wait for the same prompts.
 let starting: Promise<void> | undefined;
 export function initAds(ready: Promise<unknown> = Promise.resolve()): Promise<void> {
-  starting ??= ready.then(startAds).finally(() => {
+  if (starting) return starting;
+  starting = ready.then(startAds).finally(() => {
     starting = undefined;
+    privacyChanged();
   });
+  privacyChanged();
   return starting;
 }
 
@@ -198,8 +240,10 @@ async function startAds(): Promise<void> {
   if (!Capacitor.isNativePlatform() || isAdsRemoved()) return;
   if (!onlineListenerBound && typeof window !== 'undefined') {
     onlineListenerBound = true;
+    window.addEventListener('offline', privacyChanged);
     window.addEventListener('online', () => {
-      if (!initialized) {
+      privacyChanged();
+      if (!canLoadAds() || adPrivacyState() === 'unavailable') {
         void initAds();
       } else {
         if (!isAdsRemoved()) void preloadInterstitial();
@@ -207,18 +251,22 @@ async function startAds(): Promise<void> {
       }
     });
   }
-  if (initialized || !isOnline()) return;
+  if (openingPrivacy || !isOnline()) return;
   try {
-    await AdMob.initialize({
-      initializeForTesting: useTestAds,
-      maxAdContentRating: MaxAdContentRating.General,
-    });
-    initialized = true;
-    if (desiredMuted) {
-      await AdMob.setApplicationMuted({ muted: true }).catch(() => {});
+    // UMP works independently of ad serving, including when the ad SDK cannot start.
+    await checkConsent();
+    if (!consent?.canRequestAds || adFree || !isOnline()) return;
+    if (!initialized) {
+      await AdMob.initialize({
+        initializeForTesting: useTestAds,
+        maxAdContentRating: MaxAdContentRating.General,
+      });
+      initialized = true;
+      if (desiredMuted) {
+        await AdMob.setApplicationMuted({ muted: true }).catch(() => {});
+      }
+      attachAdLifecycleListeners();
     }
-    attachAdLifecycleListeners();
-    await runConsentAndTrackingFlow();
 
     if (!protectFirstSession && !isAdsRemoved()) {
       void preloadInterstitial();
@@ -230,7 +278,7 @@ async function startAds(): Promise<void> {
 }
 
 export async function showBanner(): Promise<void> {
-  if (!Capacitor.isNativePlatform() || !initialized || isAdsRemoved() || bannerVisible) return;
+  if (!canLoadAds() || bannerVisible) return;
   try {
     if (!units.banner) return;
     await AdMob.showBanner({
@@ -263,7 +311,7 @@ export async function maybeShowInterstitialAfterLevel(levelNumber: number): Prom
   const now = Date.now();
   if (now - lastInterstitialShownAt < INTERSTITIAL_MIN_COOLDOWN_MS) return;
 
-  if (!Capacitor.isNativePlatform() || !initialized) return;
+  if (!canLoadAds()) return;
   if (!interstitialReady) {
     void preloadInterstitial();
     return;
@@ -286,11 +334,11 @@ export async function showRewarded(): Promise<boolean> {
 
   if (starting || !initialized) await initAds();
   if (isAdsRemoved()) return true;
-  if (!initialized || !isOnline()) return false;
+  if (!canLoadAds()) return false;
 
   try {
     if (!rewardedReady) await preloadRewarded();
-    if (!rewardedReady) return false;
+    if (!rewardedReady || !canLoadAds()) return false;
     rewardedReady = false;
     const reward = await AdMob.showRewardVideoAd();
     return Boolean(reward);

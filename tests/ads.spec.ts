@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { releaseUnits, testUnits } from '../src/services/adUnits';
 
@@ -65,6 +65,13 @@ for (const platform of ['android', 'ios'] as const) {
               if (plugin !== 'AdMob') throw Error('Unavailable');
               calls[method] = options;
               if (method === 'trackingAuthorizationStatus') return { status: 'authorized' };
+              if (method === 'requestConsentInfo') {
+                return {
+                  status: 'NOT_REQUIRED',
+                  privacyOptionsRequirementStatus: 'NOT_REQUIRED',
+                  canRequestAds: true,
+                };
+              }
               return {};
             },
           };
@@ -81,6 +88,147 @@ for (const platform of ['android', 'ios'] as const) {
       expect(calls.prepareInterstitial.isTesting).toBeFalsy();
       expect(calls.prepareRewardVideoAd.isTesting).toBeFalsy();
       expect(calls.showBanner).toBeUndefined();
+      await page.locator('#btn-studio-menu').tap();
+      await expect(page.getByRole('button', { name: 'Ad privacy options' })).toHaveCount(0);
+      await expect(page.getByText(/Google has no additional ad privacy options/)).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Privacy Policy' })).toBeVisible();
     });
   }
 }
+
+async function privacyDrawer(page: Page, platform: 'ios' | 'android', failCheck = false) {
+  await page.addInitScript(
+    ({ platform, failCheck }) => {
+      const win = window as any;
+      if (platform === 'ios') win.webkit = { messageHandlers: { bridge: {} } };
+      else win.androidBridge = {};
+      const state = (win.privacyTest = {
+        calls: [] as string[],
+        failCheck,
+        failForm: false,
+        failInitialization: false,
+        allowAds: false,
+        hold: false,
+        initialConsent: true,
+        dismiss: () => {},
+      });
+      win.Capacitor = {
+        PluginHeaders: [
+          {
+            name: 'AdMob',
+            methods: [
+              ...[
+                'initialize',
+                'trackingAuthorizationStatus',
+                'requestConsentInfo',
+                'showConsentForm',
+                'showPrivacyOptionsForm',
+                'prepareRewardVideoAd',
+                'prepareInterstitial',
+              ].map((name) => ({ name, rtype: 'promise' })),
+              { name: 'addListener', rtype: 'callback' },
+            ],
+          },
+        ],
+        nativeCallback: () => 'listener',
+        async nativePromise(plugin: string, method: string) {
+          if (plugin !== 'AdMob') throw Error('Unavailable');
+          state.calls.push(method);
+          if (method === 'initialize' && state.failInitialization) throw Error('Ad SDK unavailable');
+          if (method === 'trackingAuthorizationStatus') return { status: 'denied' };
+          if (method === 'requestConsentInfo' || method === 'showConsentForm') {
+            if (state.failCheck) throw Error('Consent information unavailable');
+            if (method === 'showConsentForm') state.initialConsent = false;
+            return {
+              status: state.initialConsent ? 'REQUIRED' : 'OBTAINED',
+              isConsentFormAvailable: state.initialConsent,
+              privacyOptionsRequirementStatus: state.initialConsent ? 'UNKNOWN' : 'REQUIRED',
+              canRequestAds: state.allowAds,
+            };
+          }
+          if (method === 'showPrivacyOptionsForm') {
+            if (state.failForm) throw Error('Form unavailable');
+            if (state.hold) await new Promise<void>((resolve) => (state.dismiss = resolve));
+          }
+          return {};
+        },
+      };
+    },
+    { platform, failCheck }
+  );
+  await page.goto('/');
+  await page.locator('#btn-studio-menu').tap();
+}
+
+const privacyCalls = (page: Page): Promise<string[]> =>
+  page.evaluate(() => (window as any).privacyTest.calls);
+
+for (const platform of ['ios', 'android'] as const) {
+  test(
+    platform + ' shows required privacy controls without ad serving and recovers from a form failure',
+    async ({ page }) => {
+      await page.setViewportSize({ width: 320, height: 568 });
+      await privacyDrawer(page, platform);
+      const options = page.getByRole('button', { name: 'Ad privacy options' });
+      await expect(options).toBeVisible();
+      expect(await privacyCalls(page)).toContain('showConsentForm');
+      expect(await privacyCalls(page)).not.toContain('initialize');
+      await page.evaluate(() => ((window as any).privacyTest.failForm = true));
+      await options.tap();
+      await expect(page.getByText(/Couldn’t open ad privacy options/)).toBeInViewport();
+      await page.evaluate(() =>
+        Object.assign((window as any).privacyTest, { failForm: false, hold: true, allowAds: true })
+      );
+      await options.tap();
+      await expect(page.getByRole('button', { name: 'Opening…' })).toBeDisabled();
+      await page.evaluate(() => (window as any).privacyTest.dismiss());
+      await expect(options).toBeEnabled();
+      await expect(page.getByText(/Couldn’t open ad privacy options/)).toHaveCount(0);
+      const calls = await privacyCalls(page);
+      expect(calls.filter((c) => c === 'showPrivacyOptionsForm')).toHaveLength(2);
+      expect(calls.filter((c) => c === 'requestConsentInfo')).toHaveLength(2);
+      expect(calls.indexOf('initialize')).toBeGreaterThan(calls.lastIndexOf('requestConsentInfo'));
+      expect(calls).toContain('prepareRewardVideoAd');
+    }
+  );
+}
+
+test('Privacy checks can be retried and the open drawer responds to connectivity changes', async ({
+  page,
+  context,
+}) => {
+  await privacyDrawer(page, 'ios', true);
+  const retry = page.getByRole('button', { name: 'Retry privacy check' });
+  await expect(retry).toBeVisible();
+  await expect(page.getByText(/Couldn’t check ad privacy options/)).toBeVisible();
+  expect(await privacyCalls(page)).not.toContain('initialize');
+  await page.evaluate(() => ((window as any).privacyTest.failCheck = false));
+  await retry.tap();
+  const options = page.getByRole('button', { name: 'Ad privacy options' });
+  await expect(options).toBeVisible();
+  await context.setOffline(true);
+  await expect(options).toHaveCount(0);
+  await expect(page.getByText(/Reconnect to check ad privacy options/)).toBeVisible();
+  await context.setOffline(false);
+  await expect(options).toBeVisible();
+  expect(await privacyCalls(page)).not.toContain('prepareRewardVideoAd');
+});
+
+test('Google privacy choices still work when ad initialization fails', async ({ page }) => {
+  await privacyDrawer(page, 'ios', true);
+  await page.evaluate(() => {
+    Object.assign((window as any).privacyTest, {
+      failCheck: false,
+      allowAds: true,
+      failInitialization: true,
+    });
+  });
+  await page.getByRole('button', { name: 'Retry privacy check' }).tap();
+  const options = page.getByRole('button', { name: 'Ad privacy options' });
+  await expect(options).toBeEnabled();
+  expect(await privacyCalls(page)).toContain('initialize');
+  await options.tap();
+  await expect(options).toBeEnabled();
+  expect(await privacyCalls(page)).toContain('showPrivacyOptionsForm');
+  expect(await privacyCalls(page)).not.toContain('prepareRewardVideoAd');
+});

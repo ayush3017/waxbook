@@ -46,6 +46,8 @@ import {
   type SaveData,
 } from './game/storage';
 import {
+  adPrivacyEvents,
+  adPrivacyState,
   isAdsRemoved,
   openPrivacyOptions,
   initAds,
@@ -149,6 +151,7 @@ const doodlePrompt = localDoodles ? 'Doodles stay on this device.' : 'Create a p
 // Sandbox shape cycling
 let sandboxMirrorIdx = 0;
 let refreshShopSheet: (() => void) | undefined;
+const privacySection = createPrivacySection();
 const gameCenterReady = startGameCenter();
 const shopReady = setupShop(() => {
   updateNavState();
@@ -859,8 +862,12 @@ function openStudioDrawer(): void {
   );
   sheetBodyEl.append(shortcuts);
   showStore();
-  sheetBodyEl.append(audioHeader, toggles, soundCheck());
+  sheetBodyEl.append(audioHeader, toggles, soundCheck(), privacySection, inkHeader, list);
+}
 
+// Reuse one section so changes during startup, reconnects and purchases update the open drawer.
+function createPrivacySection() {
+  const section = node('section', '', 'privacy-section');
   const privacy = node('div', '', 'group privacy-links');
   const policy = document.createElement('a');
   policy.className = 'paper-btn';
@@ -870,10 +877,37 @@ function openStudioDrawer(): void {
   // Capacitor opens external navigation in the system browser.
   if (!Capacitor.isNativePlatform()) policy.target = '_blank';
   privacy.append(policy);
-  if (Capacitor.isNativePlatform()) {
-    privacy.append(button('Ad privacy options', () => void openPrivacyOptions()));
+  section.append(node('h4', 'Privacy'), privacy);
+  if (!Capacitor.isNativePlatform()) return section;
+
+  const options = button('Ad privacy options', () => void openPrivacyOptions());
+  const retry = button('Retry privacy check', () => void initAds());
+  const note = node('p');
+  note.setAttribute('role', 'status');
+  privacy.append(options, retry);
+  section.append(note);
+  function render() {
+    const state = adPrivacyState();
+    options.hidden = state !== 'ready' && state !== 'opening' && state !== 'failed';
+    options.disabled = state === 'opening';
+    options.textContent = state === 'opening' ? 'Opening…' : 'Ad privacy options';
+    retry.hidden = state !== 'unavailable';
+    note.textContent = {
+      'ad-free': 'Ads are off on this device.',
+      offline: 'You’re offline. Reconnect to check ad privacy options.',
+      checking: 'Checking ad privacy options…',
+      'not-required': 'Google has no additional ad privacy options for this device.',
+      unavailable: 'Couldn’t check ad privacy options. Please try again.',
+      ready: '',
+      opening: 'Opening ad privacy options…',
+      failed: 'Couldn’t open ad privacy options. Tap the button to try again.',
+    }[state];
+    note.hidden = !note.textContent;
+    if (state === 'failed' && section.isConnected) note.scrollIntoView({ block: 'nearest' });
   }
-  sheetBodyEl.append(node('h4', 'Privacy'), privacy, inkHeader, list);
+  adPrivacyEvents.addEventListener('change', render);
+  render();
+  return section;
 }
 
 function campaign(level: ChromaPosterLevel) {

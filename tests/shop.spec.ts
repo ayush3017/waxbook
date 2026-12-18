@@ -151,7 +151,9 @@ for (const platform of ['web', 'ios', 'android'] as const) {
       await expect(policy).toBeInViewport();
     } else {
       await expect(page.getByText('✓ Ad-free')).toBeVisible();
-      await expect(consent).toBeVisible();
+      await expect(consent).toHaveCount(0);
+      await expect(page.getByText('Ads are off on this device.')).toBeVisible();
+      await expect(page.getByText('Retry privacy check')).toBeHidden();
     }
   });
 }
@@ -180,6 +182,8 @@ test('Android checkout honors cancellation, delayed payment, revocation, ad remo
   await expect(page.getByText('Play premium books')).toBeVisible();
   await page.getByRole('button', { name: /Remove ads .*£1.49/ }).click();
   await expect(page.getByText('✓ Ad-free')).toBeVisible();
+  await expect(page.getByText('Ads are off on this device.')).toBeVisible();
+  await expect(page.getByText('Retry privacy check')).toBeHidden();
   await expect(page.getByText('Claim Sunshine cover')).toBeVisible();
   expect(await page.evaluate(() => (window as any).testStore.deliveries)).toEqual([
     ['no', ''],
